@@ -790,16 +790,38 @@ export default function PostCard({ post }: PostCardProps) {
         </div>
       )}
 
-      {/* Image Attachment */}
-      {post.imageUrl && (
+      {/* Image Attachment(s) */}
+      {(post.images && post.images.length > 1) ? (
+        <div className={`mb-3 grid gap-1.5 rounded-xl overflow-hidden border border-white/5 bg-black/20 ${
+          post.images.length === 2 ? "grid-cols-2" : "grid-cols-2"
+        }`}>
+          {post.images.slice(0, 4).map((imgSrc, idx) => (
+            <div
+              key={`${post.id}-img-${idx}`}
+              className={`relative overflow-hidden bg-slate-900/60 cursor-pointer ${
+                post.images!.length === 3 && idx === 0 ? "col-span-2 max-h-64" : "h-44 sm:h-52"
+              }`}
+              onClick={() => openLightbox(post.images!, idx)}
+            >
+              <img
+                src={imgSrc}
+                alt={`Post attachment ${idx + 1}`}
+                className="w-full h-full object-cover hover:opacity-95 transition-opacity"
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+          ))}
+        </div>
+      ) : (post.imageUrl || (post.images && post.images[0])) && (
         <div className="mb-3 rounded-xl overflow-hidden border border-white/5 bg-black/20 max-h-72 sm:max-h-80 flex items-center justify-center">
           <img 
-            src={post.imageUrl} 
+            src={post.imageUrl || post.images![0]} 
             alt="Post attachment" 
             className="max-w-full max-h-72 sm:max-h-80 object-cover cursor-pointer hover:opacity-95 transition-opacity w-full"
             loading="lazy"
               decoding="async"
-            onClick={() => openLightbox([post.imageUrl!])}
+            onClick={() => openLightbox([post.imageUrl || post.images![0]])}
           />
         </div>
       )}

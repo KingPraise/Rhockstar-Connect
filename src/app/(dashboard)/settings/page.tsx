@@ -168,17 +168,26 @@ const handlePasswordChange = async () => {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   const formData = new FormData(e.currentTarget);
-                  const fullName = formData.get('fullName') as string;
-                  const username = formData.get('username') as string;
+                  const fullName = (formData.get('fullName') as string || '').trim();
+                  const rawUsername = (formData.get('username') as string || '').trim().toLowerCase().replace(/^@/, '');
                   
                   if (profile?.uid) {
                     const { updateUserProfile } = await import('@/lib/services/users');
-                    const res = await updateUserProfile(profile.uid, { fullName, username });
+                    const payload: { fullName: string; username?: string } = { fullName };
+                    const currentUsername = (profile.username || '').trim().toLowerCase();
+                    if (rawUsername && rawUsername !== currentUsername) {
+                      payload.username = rawUsername;
+                    }
+                    const res = await updateUserProfile(profile.uid, payload);
                     if (res.success) {
-                      useAuthStore.getState().setProfile({ ...profile, fullName, username } as any);
+                      useAuthStore.getState().setProfile({
+                        ...profile,
+                        fullName,
+                        ...(payload.username ? { username: payload.username } : {}),
+                      } as any);
                       toast.success('Profile updated successfully!');
                     } else {
-                      toast.error('Failed to update profile');
+                      toast.error(res.error || 'Failed to update profile');
                     }
                   }
                 }}
@@ -198,7 +207,7 @@ const handlePasswordChange = async () => {
                   <label className="block text-sm font-bold text-slate-300 mb-2">Username</label>
                   <div className="flex bg-slate-800 border border-white/10 rounded-xl overflow-hidden focus-within:border-brand focus-within:ring-1 focus-within:ring-brand transition-colors">
                     <span className="bg-slate-900 px-4 py-3 text-slate-500 font-bold">@</span>
-                    <input type="text" name="username" defaultValue={profile?.username || ""} className="w-full bg-transparent px-4 py-3 text-white focus:outline-none" />
+                    <input type="text" name="username" autoComplete="off" defaultValue={profile?.username || ""} className="w-full bg-transparent px-4 py-3 text-white focus:outline-none" />
                   </div>
                 </div>
 

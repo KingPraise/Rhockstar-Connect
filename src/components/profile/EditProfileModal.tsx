@@ -183,9 +183,12 @@ export default function EditProfileModal({ onClose }: EditProfileModalProps) {
         }
       }
 
-      const updateData = {
+      const cleanedUsername = formData.username.trim().toLowerCase().replace(/^@/, '');
+      const currentUsername = (profile.username || '').trim().toLowerCase();
+
+      const updateData: any = {
         fullName: formData.fullName,
-        username: formData.username,
+        ...(cleanedUsername && cleanedUsername !== currentUsername ? { username: cleanedUsername } : {}),
         phone: formData.phone,
         dob: formData.dob,
         location: formData.location,
@@ -221,7 +224,7 @@ export default function EditProfileModal({ onClose }: EditProfileModalProps) {
           trackEvent("complete_profile");
         onClose();
       } else {
-        toast.error("Failed to update profile");
+        toast.error(result.error || "Failed to update profile");
       }
     } catch (error) {
       console.error(error);
@@ -329,7 +332,7 @@ export default function EditProfileModal({ onClose }: EditProfileModalProps) {
                     </div>
                     <div className="flex flex-col gap-1">
                       <label className="text-sm font-medium text-secondary ml-1">Username</label>
-                      <input type="text" name="username" value={formData.username} onChange={handleInputChange} className="neo-input" />
+                      <input type="text" name="username" autoComplete="off" value={formData.username} onChange={handleInputChange} className="neo-input" />
                     </div>
                     <div className="flex flex-col gap-1">
                       <label className="text-sm font-medium text-secondary ml-1">Phone Number</label>

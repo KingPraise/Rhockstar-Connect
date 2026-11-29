@@ -548,7 +548,7 @@ export default function CommunityChannelView({
                                 className={`relative flex items-center self-center transition-opacity ${
                                   openMessageMenuId === msg.id
                                     ? "opacity-100"
-                                    : "opacity-0 group-hover:opacity-100"
+                                    : "opacity-70 sm:opacity-0 sm:group-hover:opacity-100"
                                 }`}
                               >
                                 <button
@@ -567,8 +567,8 @@ export default function CommunityChannelView({
 
                                 {openMessageMenuId === msg.id && (
                                   <div
-                                    className={`absolute top-full right-0 ${
-                                      isMe ? "sm:right-0" : "sm:left-0 sm:right-auto"
+                                    className={`absolute top-full ${
+                                      isMe ? "left-0" : "right-0 sm:left-0 sm:right-auto"
                                     } mt-1 w-32 bg-slate-900 border border-white/10 rounded-xl shadow-2xl z-50 py-1 flex flex-col`}
                                   >
                                     <button

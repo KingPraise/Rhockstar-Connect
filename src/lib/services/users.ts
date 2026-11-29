@@ -213,69 +213,96 @@ export const updateUserProfile = async (
   data: Partial<Omit<UserBasic, 'uid'>> & { bio?: string; headline?: string; location?: any; phone?: string; dob?: string; relationship?: string; isLocked?: boolean; profileTheme?: string }
 ) => {
   try {
-    if (data.username) {
-      const cleanUsername = data.username.toLowerCase().replace('@', '');
+    const userRef = doc(db, 'users', userId);
+    const existingSnap = await getDoc(userRef);
+    const existingData = existingSnap.exists() ? existingSnap.data() : {};
+    const payload: Record<string, any> = { ...data };
+
+    let usernameActuallyChanged = false;
+    let previousUsername = existingData.username || '';
+
+    if (payload.username !== undefined) {
+      const cleanUsername = String(payload.username)
+        .toLowerCase()
+        .replace('@', '')
+        .replace(/[^a-z0-9_]/g, '')
+        .trim();
+
+      if (cleanUsername.length < 3) {
+        return { success: false, error: "Username must be at least 3 characters long." };
+      }
       if (RESERVED_USERNAMES.includes(cleanUsername)) {
         return { success: false, error: "This username is reserved and cannot be used." };
       }
+
+      if (cleanUsername === String(previousUsername).trim().toLowerCase()) {
+        // Avoid redundant username writes or accidental overwrites when unchanged
+        delete payload.username;
+      } else {
+        const collisionSnap = await getDocs(
+          query(collection(db, 'users'), where('username', '==', cleanUsername))
+        );
+        const takenByOther = collisionSnap.docs.some((d) => d.id !== userId);
+        if (takenByOther) {
+          return { success: false, error: "This username is already taken. Please choose another." };
+        }
+        payload.username = cleanUsername;
+        usernameActuallyChanged = true;
+      }
     }
 
-    const userRef = doc(db, 'users', userId);
-    await updateDoc(userRef, data);
+    await updateDoc(userRef, payload);
 
-    // If avatar, name, or username changed, update all their posts, comments, jobs, and notifications
-    if (data.avatar !== undefined || data.fullName !== undefined || data.username !== undefined) {
-      const batch = writeBatch(db);
-      let count = 0;
+    if (usernameActuallyChanged) {
+      try {
+        const { addDoc, serverTimestamp } = await import('firebase/firestore');
+        await addDoc(collection(db, 'audit_logs'), {
+          userId,
+          type: 'username_change',
+          previousUsername,
+          newUsername: payload.username,
+          createdAt: serverTimestamp(),
+        });
+      } catch (auditErr) {
+        console.warn("Could not write username audit log:", auditErr);
+      }
+    }
 
-      // 1. Update Posts authored by user
+    // If avatar, name, or username changed, cascade updates to their posts and jobs in safe chunks
+    if (payload.avatar !== undefined || payload.fullName !== undefined || payload.username !== undefined) {
+      const updatesQueue: Array<{ ref: any; fields: Record<string, any> }> = [];
+
       const postsQuery = query(collection(db, 'posts'), where('userId', '==', userId));
       const postsSnap = await getDocs(postsQuery);
       postsSnap.docs.forEach(postDoc => {
         const postData = postDoc.data();
         if (postData.user) {
-          batch.update(postDoc.ref, {
-            'user.name': data.fullName !== undefined ? data.fullName : postData.user.name,
-            'user.handle': data.username !== undefined ? data.username : postData.user.handle,
-            'user.avatar': data.avatar !== undefined ? data.avatar : postData.user.avatar,
+          updatesQueue.push({
+            ref: postDoc.ref,
+            fields: {
+              'user.name': payload.fullName !== undefined ? payload.fullName : postData.user.name,
+              'user.handle': payload.username !== undefined ? payload.username : postData.user.handle,
+              'user.avatar': payload.avatar !== undefined ? payload.avatar : postData.user.avatar,
+            },
           });
-          count++;
         }
       });
-        // Note: Client-side cascade updates for comments have been removed due to batch limits and security rules.
 
-
-      // 3. Update Jobs posted by user
       const jobsQuery = query(collection(db, 'jobs'), where('companyId', '==', userId));
       const jobsSnap = await getDocs(jobsQuery);
       jobsSnap.docs.forEach(jobDoc => {
-        const updates: any = {};
-        if (data.avatar !== undefined) updates.logo = data.avatar;
-        if (data.fullName !== undefined) updates.company = data.fullName;
-        
-        if (Object.keys(updates).length > 0) {
-          batch.update(jobDoc.ref, updates);
-          count++;
+        const jobUpdates: Record<string, any> = {};
+        if (payload.avatar !== undefined) jobUpdates.logo = payload.avatar;
+        if (payload.fullName !== undefined) jobUpdates.company = payload.fullName;
+        if (Object.keys(jobUpdates).length > 0) {
+          updatesQueue.push({ ref: jobDoc.ref, fields: jobUpdates });
         }
       });
 
-      // 4. Update Notifications where user is the sender
-      const notifQuery = query(collection(db, 'notifications'), where('senderId', '==', userId));
-      const notifSnap = await getDocs(notifQuery);
-      notifSnap.docs.forEach(notifDoc => {
-        const updates: any = {};
-        if (data.avatar !== undefined) updates.senderAvatar = data.avatar;
-        if (data.fullName !== undefined) updates.senderName = data.fullName;
-        
-        if (Object.keys(updates).length > 0) {
-          batch.update(notifDoc.ref, updates);
-          count++;
-        }
-      });
-
-      if (count > 0) {
-        // If batch exceeds 500 operations, it will fail, but for this scale it's okay for now.
-        // In a real app we would chunk the batch into arrays of 500.
+      for (let i = 0; i < updatesQueue.length; i += 400) {
+        const chunk = updatesQueue.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach(item => batch.update(item.ref, item.fields));
         await batch.commit();
       }
     }

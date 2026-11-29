@@ -45,6 +45,7 @@ export interface Post {
   };
   content: string;
   imageUrl?: string;
+  images?: string[];
   videoUrl?: string; // Support for Video uploads
   documentUrl?: string; // Support for PDFs/Docs
   documentName?: string;
@@ -133,7 +134,8 @@ export const createPost = async (
   user: UserProfile, 
   content: string, 
   mediaFile?: File | null,
-  pollData?: PollData | null
+  pollData?: PollData | null,
+  mediaFiles?: File[]
 ) => {
   try {
     // 1. Two-Tier Automated Content Safety Screening
@@ -153,12 +155,21 @@ export const createPost = async (
       };
     }
 
-    let imageUrl = null;
-    let videoUrl = null;
-    let documentUrl = null;
-    let documentName = null;
+    let imageUrl: string | null = null;
+    let images: string[] = [];
+    let videoUrl: string | null = null;
+    let documentUrl: string | null = null;
+    let documentName: string | null = null;
 
-    if (mediaFile) {
+    if (mediaFiles && mediaFiles.length > 0) {
+      const uploadedImages = await Promise.all(
+        mediaFiles.slice(0, 4).map((f) => uploadMediaFile(f, user.uid))
+      );
+      images = uploadedImages.map((res) => res.url).filter(Boolean);
+      if (images.length > 0) {
+        imageUrl = images[0];
+      }
+    } else if (mediaFile) {
       const result = await uploadMediaFile(mediaFile, user.uid);
       if (result.isVideo) {
         videoUrl = result.url;
@@ -167,6 +178,7 @@ export const createPost = async (
         documentName = mediaFile.name;
       } else {
         imageUrl = result.url;
+        images = [result.url];
       }
     }
 
@@ -179,8 +191,9 @@ export const createPost = async (
         avatar: user.avatar || user.fullName.substring(0, 2).toUpperCase(),
         ...(user.subscriptionTier && { subscriptionTier: user.subscriptionTier })
       },
-      content: sanitizeText(content, 3000),
+      content: sanitizeText(content, 60000),
       ...(imageUrl && { imageUrl }),
+      ...(images.length > 0 && { images }),
       ...(videoUrl && { videoUrl }),
       ...(documentUrl && { documentUrl, documentName }),
       ...(pollData && { poll: pollData }),
