@@ -1,12 +1,16 @@
 
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { MoreVertical, User, Archive, Trash2 } from "lucide-react";
+import { MoreVertical, User, Archive, Trash2, Flag, ShieldAlert } from "lucide-react";
 import type { Chat } from "@/lib/services/messages";
 import type { UserBasic } from "@/lib/services/users";
 import UserAvatar from "@/components/ui/UserAvatar";
 import VerifiedBadge from "@/components/ui/VerifiedBadge";
+import ReportModal from "@/components/safety/ReportModal";
+import { blockUser } from "@/lib/services/safety";
+import toast from "react-hot-toast";
 
 interface DMHeaderProps {
   activeChat: Chat;
@@ -35,6 +39,8 @@ export default function DMHeader({
   onToggleArchive,
   onDeleteChat,
 }: DMHeaderProps) {
+  const [reportOpen, setReportOpen] = useState(false);
+
   const otherUserId =
     activeChat.participants.find((id) => id !== currentUserId) ||
     activeChat.participants[0];
@@ -140,6 +146,36 @@ export default function DMHeader({
               type="button"
               onClick={() => {
                 onCloseMenu();
+                setReportOpen(true);
+              }}
+              className="w-full px-3.5 py-2.5 text-xs text-left text-amber-400 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-2"
+            >
+              <Flag className="w-3.5 h-3.5" />
+              Report User
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                onCloseMenu();
+                const res = await blockUser(currentUserId, otherUserId);
+                if (res.success) {
+                  toast.success(`Blocked ${otherUser?.fullName || "user"}.`);
+                  onBack();
+                } else {
+                  toast.error(res.error || "Could not block user.");
+                }
+              }}
+              className="w-full px-3.5 py-2.5 text-xs text-left text-rose-400 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-2"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              Block User
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMenu();
                 onDeleteChat(activeChat.id);
               }}
               className="w-full px-3.5 py-2.5 text-xs text-left text-red-400 hover:bg-red-500/10 rounded-xl transition-colors flex items-center gap-2"
@@ -150,6 +186,17 @@ export default function DMHeader({
           </div>
         )}
       </div>
+
+      <ReportModal
+        isOpen={reportOpen}
+        onClose={() => setReportOpen(false)}
+        targetId={otherUserId}
+        targetType="user"
+        targetUserId={otherUserId}
+        targetName={otherUser?.fullName || "Member"}
+        reporterId={currentUserId}
+        onBlocked={onBack}
+      />
     </div>
   );
 }

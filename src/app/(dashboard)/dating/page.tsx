@@ -28,6 +28,8 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import UserAvatar from "@/components/ui/UserAvatar";
 import VerifiedBadge from "@/components/ui/VerifiedBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
+import ReportModal from "@/components/safety/ReportModal";
+import { blockUser, getBlockedUserIds } from "@/lib/services/safety";
 import toast from "react-hot-toast";
 
 function DatingContent() {
@@ -70,6 +72,27 @@ function DatingContent() {
     desc: "You've reached your daily free limit of swipes. Upgrade to Premium or level up your Stardom XP for more daily swipes!"
   });
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<UserBasic | null>(null);
+  const [datingSafetyAccepted, setDatingSafetyAccepted] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!profile?.uid || typeof window === "undefined") return;
+    const key = `dating_safety_accepted_${profile.uid}`;
+    setDatingSafetyAccepted(localStorage.getItem(key) === "true");
+  }, [profile?.uid]);
+
+  const blockedUserIds = getBlockedUserIds(profile);
+
+  const isUnderage = (() => {
+    if (!profile?.dob) return false;
+    const dob = new Date(profile.dob);
+    if (Number.isNaN(dob.getTime())) return false;
+    const today = new Date();
+    let age = today.getFullYear() - dob.getFullYear();
+    const m = today.getMonth() - dob.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+    return age < 18;
+  })();
 
   const isPremium = profile?.subscriptionTier === 'pro' || profile?.subscriptionTier === 'elite' || profile?.role === 'admin';
   const stardomProgress = calculateStardom(profile?.stardomXP || 0);
@@ -114,7 +137,7 @@ function DatingContent() {
     if (usersRes.success && usersRes.users) {
       const prospectsRes = await getDatingProspects(profile.uid, usersRes.users);
       if (prospectsRes.success && prospectsRes.prospects) {
-        setProspects(prospectsRes.prospects);
+        setProspects(prospectsRes.prospects.filter((p) => !blockedUserIds.includes(p.uid)));
       }
     }
     setLoading(false);
@@ -261,6 +284,86 @@ function DatingContent() {
           {[1, 2, 3, 4].map(i => (
             <Skeleton key={i} className="aspect-[4/5] rounded-3xl" />
           ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (isUnderage) {
+    return (
+      <div className="flex-1 w-full max-w-xl mx-auto p-6 mt-10">
+        <div className="neo-card p-8 bg-slate-900/90 border border-rose-500/30 rounded-3xl text-center space-y-4 shadow-2xl">
+          <div className="w-14 h-14 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center mx-auto">
+            <Shield className="w-7 h-7" />
+          </div>
+          <h2 className="text-xl font-extrabold text-white">18+ Age Restriction</h2>
+          <p className="text-sm text-slate-300 leading-relaxed">
+            Rhockstar Dating is strictly restricted to adults aged 18 and older.
+          </p>
+          <Link
+            href="/feed"
+            className="inline-block px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition-colors"
+          >
+            Return to Feed
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!datingSafetyAccepted) {
+    return (
+      <div className="flex-1 w-full max-w-xl mx-auto p-4 sm:p-6 mt-6 sm:mt-10">
+        <div className="neo-card p-6 sm:p-8 bg-slate-900/95 border border-brand/30 rounded-3xl space-y-5 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-brand/15 text-brand flex items-center justify-center shrink-0">
+              <Shield className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-white">
+                18+ Dating Safety Guidelines
+              </h2>
+              <p className="text-xs text-slate-400">
+                Please confirm before entering Rhockstar Dating
+              </p>
+            </div>
+          </div>
+
+          <ul className="space-y-2.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <span>I confirm that I am at least <strong>18 years of age</strong>.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <span>I will treat all members with respect and zero tolerance for harassment or explicit abuse.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <span>I will never send money or financial details to anyone I meet online, and I can report or block any profile anytime.</span>
+            </li>
+          </ul>
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (profile?.uid && typeof window !== "undefined") {
+                  localStorage.setItem(`dating_safety_accepted_${profile.uid}`, "true");
+                }
+                setDatingSafetyAccepted(true);
+              }}
+              className="flex-1 py-3 px-5 rounded-xl bg-gradient-to-r from-brand to-brand-purple text-white font-bold text-xs sm:text-sm shadow-lg shadow-brand/20 hover:opacity-95 transition-opacity"
+            >
+              I Confirm (18+) &amp; Continue
+            </button>
+            <Link
+              href="/feed"
+              className="py-3 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs sm:text-sm text-center transition-colors"
+            >
+              Go Back
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -608,16 +711,26 @@ function DatingContent() {
                                 <User className="w-3.5 h-3.5" /> Full Profile
                               </Link>
                               <button 
-                                onClick={() => { setActiveMenu(null); toast.success("User reported."); }} 
-                                className="w-full px-3.5 py-2.5 text-left text-xs text-slate-300 hover:bg-slate-800 flex items-center gap-2 border-t border-white/5"
+                                onClick={() => { setActiveMenu(null); setReportTarget(prospect); }} 
+                                className="w-full px-3.5 py-2.5 text-left text-xs text-amber-400 hover:bg-slate-800 flex items-center gap-2 border-t border-white/5"
                               >
                                 <Flag className="w-3.5 h-3.5" /> Report User
                               </button>
                               <button 
-                                onClick={() => { setActiveMenu(null); toast.success("User passed."); handleAction('pass', prospect.uid); }} 
+                                onClick={async () => {
+                                  setActiveMenu(null);
+                                  if (!profile?.uid) return;
+                                  const res = await blockUser(profile.uid, prospect.uid);
+                                  if (res.success) {
+                                    setProspects((prev) => prev.filter((p) => p.uid !== prospect.uid));
+                                    toast.success("User blocked.");
+                                  } else {
+                                    toast.error(res.error || "Could not block user.");
+                                  }
+                                }} 
                                 className="w-full px-3.5 py-2.5 text-left text-xs text-rose-400 hover:bg-slate-800 flex items-center gap-2 border-t border-white/5"
                               >
-                                <X className="w-3.5 h-3.5" /> Pass User
+                                <X className="w-3.5 h-3.5" /> Block User
                               </button>
                             </div>
                           )}
@@ -1305,6 +1418,23 @@ function DatingContent() {
         title={lockDetails.title}
         description={lockDetails.desc}
       />
+
+      {profile?.uid && reportTarget && (
+        <ReportModal
+          isOpen={Boolean(reportTarget)}
+          onClose={() => setReportTarget(null)}
+          targetId={reportTarget.uid}
+          targetType="dating_profile"
+          targetUserId={reportTarget.uid}
+          targetName={reportTarget.fullName || `@${reportTarget.username}`}
+          reporterId={profile.uid}
+          onBlocked={() => {
+            setProspects((prev) => prev.filter((p) => p.uid !== reportTarget.uid));
+            setAdmirers((prev) => prev.filter((a) => a.uid !== reportTarget.uid));
+            setMatches((prev) => prev.filter((m) => m.uid !== reportTarget.uid));
+          }}
+        />
+      )}
     </div>
   );
 }

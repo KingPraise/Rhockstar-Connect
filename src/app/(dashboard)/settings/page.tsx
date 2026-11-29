@@ -101,15 +101,38 @@ const handlePasswordChange = async () => {
     if (deleteConfirmText !== "DELETE MY ACCOUNT" || !profile?.uid) return;
     setIsDeleting(true);
     try {
-      const { deleteDoc, doc } = await import("firebase/firestore");
-      const { db } = await import("@/lib/firebase");
-      await deleteDoc(doc(db, "users", profile.uid));
-      await logoutUser();
+      const { auth } = await import("@/lib/firebase");
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        toast.error("Please log in again before deleting your account.");
+        setIsDeleting(false);
+        return;
+      }
+
+      const idToken = await currentUser.getIdToken(true);
+      const res = await fetch("/api/auth/delete-account", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to delete account");
+      }
+
+      try {
+        localStorage.removeItem("rhockstar_cached_profile");
+      } catch {
+        // Ignore storage errors
+      }
+      await logoutUser().catch(() => {});
       logout();
-      toast.success("Your account has been deleted");
+      toast.success("Your account and data have been permanently deleted.");
       router.push("/register");
-    } catch (error) {
-      toast.error("Failed to delete account");
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to delete account");
     }
     setIsDeleting(false);
   };
@@ -409,9 +432,40 @@ const handlePasswordChange = async () => {
                 <div className="space-y-4 pt-6 border-t border-white/10">
                   <h3 className="text-lg font-bold text-white">Blocked Users</h3>
                   <p className="text-sm text-slate-400">Users you block will not be able to see your profile or contact you.</p>
-                  <div className="p-4 bg-slate-800/30 border border-dashed border-white/10 rounded-xl text-center">
-                    <p className="text-slate-500">You haven't blocked anyone yet.</p>
-                  </div>
+                  {((profile as any)?.blockedUsers?.length || 0) === 0 ? (
+                    <div className="p-4 bg-slate-800/30 border border-dashed border-white/10 rounded-xl text-center">
+                      <p className="text-slate-500">You haven't blocked anyone yet.</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {((profile as any).blockedUsers as string[]).map((blockedUid) => (
+                        <div
+                          key={blockedUid}
+                          className="flex items-center justify-between p-3.5 bg-slate-800/50 border border-white/10 rounded-xl"
+                        >
+                          <span className="text-xs sm:text-sm font-medium text-slate-200 truncate">
+                            Blocked User ({blockedUid.slice(0, 8)}...)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!profile?.uid) return;
+                              const { unblockUser } = await import("@/lib/services/safety");
+                              const res = await unblockUser(profile.uid, blockedUid);
+                              if (res.success) {
+                                toast.success("User unblocked.");
+                              } else {
+                                toast.error(res.error || "Could not unblock user.");
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-bold text-white transition-colors"
+                          >
+                            Unblock
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Danger Zone */}

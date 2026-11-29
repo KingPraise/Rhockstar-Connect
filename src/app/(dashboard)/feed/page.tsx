@@ -1058,7 +1058,9 @@ function FeedContent() {
             ) : posts.length >
               0 ? (
               <div className="space-y-3.5">
-                {posts.map(
+                {posts
+                  .filter((p) => !((profile as any)?.blockedUsers || []).includes(p.userId))
+                  .map(
                   (
                     post,
                     index

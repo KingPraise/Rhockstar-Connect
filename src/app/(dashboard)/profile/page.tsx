@@ -8,7 +8,8 @@ import AuthRequiredModal from "@/components/auth/AuthRequiredModal";
 import { Plus, Building2, GraduationCap, Code2, Globe, Heart, ChevronRight, Zap, 
   UserPlus, Target, CheckCircle2, MessageSquare, User, MoreHorizontal, 
   FileText, Briefcase, MapPin, Calendar, ExternalLink, Sparkles, ChevronDown, 
-  ChevronUp, ShieldCheck, Volume2, Flame, Loader2, UserX } from "lucide-react";
+  ChevronUp, ShieldCheck, Volume2, Flame, Loader2, UserX, Flag, ShieldAlert } from "lucide-react";
+import ReportModal from "@/components/safety/ReportModal";
 import { useAuthStore } from "@/store/useAuthStore";
 import { getUserById, getUserByUsername, trackProfileView, listenToUserProfile } from "@/lib/services/users";
 import { sendConnectionRequest } from "@/lib/services/connections";
@@ -55,6 +56,7 @@ function ProfileContent() {
   );
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showIntroDetails, setShowIntroDetails] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   useEffect(() => {
     if (queryTab === 'dating') {
@@ -465,6 +467,37 @@ function ProfileContent() {
                   <FileText className="w-4 h-4" />
                   <span>Download Resume (PDF)</span>
                 </a>
+              )}
+              {!isOwnProfile && loggedInProfile && activeProfile?.uid && (
+                <>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setReportModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-amber-400 hover:bg-amber-500/10 text-left transition-colors"
+                  >
+                    <Flag className="w-4 h-4" />
+                    <span>Report User</span>
+                  </button>
+                  <button
+                    onClick={async () => {
+                      setShowMoreMenu(false);
+                      const { blockUser } = await import("@/lib/services/safety");
+                      const res = await blockUser(loggedInProfile.uid, activeProfile.uid);
+                      if (res.success) {
+                        toast.success(`Blocked @${activeProfile.username || "user"}.`);
+                      } else {
+                        toast.error(res.error || "Could not block user.");
+                      }
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-400 hover:bg-rose-500/10 text-left transition-colors"
+                  >
+                    <ShieldAlert className="w-4 h-4" />
+                    <span>Block User</span>
+                  </button>
+                </>
               )}
             </div>
           )}
@@ -1201,6 +1234,17 @@ function ProfileContent() {
       )}
 
       {isEditModalOpen && <EditProfileModal onClose={() => setIsEditModalOpen(false)} />}
+      {loggedInProfile && activeProfile?.uid && !isOwnProfile && (
+        <ReportModal
+          isOpen={reportModalOpen}
+          onClose={() => setReportModalOpen(false)}
+          targetId={activeProfile.uid}
+          targetType="user"
+          targetUserId={activeProfile.uid}
+          targetName={activeProfile.fullName || `@${activeProfile.username}`}
+          reporterId={loggedInProfile.uid}
+        />
+      )}
       <AuthRequiredModal 
         isOpen={authModalOpen} 
         onClose={() => setAuthModalOpen(false)} 
