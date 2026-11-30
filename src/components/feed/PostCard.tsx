@@ -241,6 +241,8 @@ export default function PostCard({ post }: PostCardProps) {
     }
     if (isLiking) return;
     setIsLiking(true);
+    const { triggerHaptic } = await import('@/lib/mobile/capacitorBridge');
+    void triggerHaptic('light');
     await toggleLike(post.id, profile.uid);
     setIsLiking(false);
   };
@@ -266,15 +268,16 @@ export default function PostCard({ post }: PostCardProps) {
     setIsSaving(false);
   };
 
-  const handleShare = () => {
-    if (navigator.share) {
-      navigator.share({
-        title: `Post by ${post.user.name}`,
-        text: post.content,
-        url: window.location.href,
-      }).catch(console.error);
-    } else {
-      navigator.clipboard.writeText(`${window.location.href}#${post.id}`);
+  const handleShare = async () => {
+    const { nativeShare } = await import('@/lib/mobile/capacitorBridge');
+    const shareUrl = `${window.location.origin}/feed?postId=${post.id}#post-${post.id}`;
+    const shared = await nativeShare({
+      title: `Post by ${post.user.name}`,
+      text: post.content,
+      url: shareUrl,
+    });
+    if (!shared) {
+      navigator.clipboard.writeText(shareUrl);
       toast.success("Link copied to clipboard!");
     }
   };

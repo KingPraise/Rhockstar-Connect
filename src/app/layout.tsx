@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 
 import AuthProvider from "@/components/providers/AuthProvider";
+import NativeBridgeProvider from "@/components/providers/NativeBridgeProvider";
 import NextTopLoader from "nextjs-toploader";
 import ToastProvider from "@/components/ui/ToastProvider";
 import AIAssistantWidget from "@/components/ai/AIAssistantWidget";
@@ -101,6 +102,7 @@ export default function RootLayout({
       </head>
       <body className="font-sans">
         <AuthProvider>
+          <NativeBridgeProvider />
           <NextTopLoader />
 
           {children}

@@ -112,6 +112,11 @@ export const markAllNotificationsAsRead = async (userId: string) => {
 
 export const requestNotificationPermission = async (userId: string) => {
   try {
+    const { isNativeMobile, registerNativePush } = await import('../mobile/capacitorBridge');
+    if (isNativeMobile()) {
+      return await registerNativePush(userId);
+    }
+
     const supported = await isSupported();
     if (!supported) {
       console.log('Firebase Messaging is not supported in this browser.');
