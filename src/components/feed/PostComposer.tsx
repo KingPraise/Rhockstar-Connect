@@ -439,8 +439,8 @@ export default function PostComposer() {
       />
 
       {/* Compact Feed Trigger Card */}
-      <div className="neo-card p-3.5 sm:p-4 mb-4 border border-white/5 bg-slate-900/80 rounded-2xl relative z-20">
-        <div className="flex items-center gap-3">
+      <div className="neo-card p-3.5 sm:p-4 mb-4 border border-white/5 bg-slate-900/80 rounded-2xl relative z-20 overflow-hidden">
+        <div className="flex items-center gap-3 min-w-0">
           <UserAvatar
             src={profile.avatar}
             name={profile.fullName}
@@ -451,9 +451,9 @@ export default function PostComposer() {
           <button
             type="button"
             onClick={() => setIsComposerOpen(true)}
-            className="flex-1 text-left bg-slate-800/50 hover:bg-slate-800/80 text-sm text-slate-400 px-4 py-3 rounded-xl border border-white/10 transition-colors flex items-center justify-between gap-2"
+            className="flex-1 min-w-0 overflow-hidden text-left bg-slate-800/50 hover:bg-slate-800/80 text-sm text-slate-400 px-3.5 sm:px-4 py-3 rounded-xl border border-white/10 transition-colors flex items-center justify-between gap-2"
           >
-            <span className="truncate">
+            <span className="truncate min-w-0">
               {content.trim()
                 ? content.trim()
                 : `Share an update, story, or opportunity, ${profile.fullName.split(" ")[0]}...`}
