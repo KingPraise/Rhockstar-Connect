@@ -7,7 +7,7 @@ import {
   browserLocalPersistence,
   browserSessionPersistence
 } from "firebase/auth";
-import { doc, getDoc, setDoc, serverTimestamp, collection, query, where, getDocs, updateDoc } from "firebase/firestore";
+import { doc, getDoc, getDocFromServer, setDoc, serverTimestamp, collection, query, where, getDocs, updateDoc } from "firebase/firestore";
 import { auth, db } from "./firebase";
 
 import { useAuthStore, UserProfile } from "@/store/useAuthStore";
@@ -199,9 +199,14 @@ export const loginUser = async (emailOrUsername: string, password: string, remem
     try {
       const userCredential = await signInWithEmailAndPassword(auth, emailToUse, password);
       
-      // Check if banned & auto-heal missing profile document
+      // Check if banned & auto-heal missing profile document (verify against server first so cache misses never overwrite)
       const userDocRef = doc(db, "users", userCredential.user.uid);
-      const userDocSnap = await getDoc(userDocRef);
+      let userDocSnap;
+      try {
+        userDocSnap = await getDocFromServer(userDocRef);
+      } catch {
+        userDocSnap = await getDoc(userDocRef);
+      }
       if (userDocSnap.exists() && userDocSnap.data().isBanned) {
         await signOut(auth);
         return { user: null, error: "Your account has been banned due to policy violations." };
