@@ -359,14 +359,17 @@ export interface AdminReferralLog {
 
 export const getAdminReferralOverview = async () => {
   try {
-    const referralsRef = collection(db, 'referrals');
-    const snapshot = await getDocs(referralsRef);
-    const logs: AdminReferralLog[] = snapshot.docs.map(docSnap => ({
+    const [referralsSnap, usersSnap] = await Promise.all([
+      getDocs(collection(db, 'referrals')),
+      getDocs(collection(db, 'users')),
+    ]);
+
+    const logs: AdminReferralLog[] = referralsSnap.docs.map(docSnap => ({
       id: docSnap.id,
       ...docSnap.data()
     })) as AdminReferralLog[];
 
-    // Calculate Leaderboard
+    // Aggregate from referral logs first
     const userCounts: Record<string, { name: string; count: number; code: string }> = {};
     logs.forEach(log => {
       const key = log.referrerId || log.referrerName || 'Unknown';
@@ -380,13 +383,33 @@ export const getAdminReferralOverview = async () => {
       userCounts[key].count += 1;
     });
 
+    // Reconcile with users.referralCount so all active referrers are always counted accurately
+    usersSnap.docs.forEach(docSnap => {
+      const u = docSnap.data();
+      const count = Number(u.referralCount || 0);
+      if (count > 0) {
+        const existing = userCounts[docSnap.id];
+        if (!existing) {
+          userCounts[docSnap.id] = {
+            name: u.fullName || u.username || 'Member',
+            count,
+            code: u.referralCode || u.username || 'N/A',
+          };
+        } else if (count > existing.count) {
+          existing.count = count;
+        }
+      }
+    });
+
     const leaderboard = Object.entries(userCounts)
       .map(([id, info]) => ({ id, ...info }))
       .sort((a, b) => b.count - a.count);
 
+    const totalReferrals = leaderboard.reduce((sum, item) => sum + item.count, 0);
+
     return {
       success: true,
-      totalReferrals: logs.length,
+      totalReferrals,
       leaderboard,
       logs: logs.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
     };
@@ -409,7 +432,6 @@ export const grantUserBonusReferrals = async (userId: string, daysToGrant: numbe
 
     if (userSnap.exists()) {
       const userData = userSnap.data();
-      const currentCount = userData.referralCount || 0;
       const currentExpiry = userData.premiumUntil ? new Date(userData.premiumUntil) : new Date();
 
       if (currentExpiry < new Date()) {
@@ -418,7 +440,6 @@ export const grantUserBonusReferrals = async (userId: string, daysToGrant: numbe
       currentExpiry.setDate(currentExpiry.getDate() + daysToGrant);
 
       await updateDoc(userRef, {
-        referralCount: currentCount + 1,
         subscriptionTier: 'pro',
         subscriptionStatus: 'active',
         premiumUntil: currentExpiry.toISOString()
@@ -426,6 +447,36 @@ export const grantUserBonusReferrals = async (userId: string, daysToGrant: numbe
       return { success: true };
     }
     return { success: false, error: "User not found" };
+  } catch (error: unknown) {
+    return { success: false, error: (error as Error).message };
+  }
+};
+
+export const resetReferralCountsAdmin = async (
+  mode: 'single' | 'all',
+  targetUid?: string
+): Promise<{ success: boolean; message?: string; error?: string }> => {
+  try {
+    const { auth } = await import('@/lib/firebase');
+    const token = await auth.currentUser?.getIdToken(true);
+    if (!token) {
+      return { success: false, error: 'Session expired. Please log in again.' };
+    }
+
+    const res = await fetch('/api/admin/referrals/reset', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ mode, targetUid }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return { success: true, message: data.message };
+    }
+    return { success: false, error: data.error || 'Failed to reset referral counts' };
   } catch (error: unknown) {
     return { success: false, error: (error as Error).message };
   }

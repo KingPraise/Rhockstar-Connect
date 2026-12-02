@@ -147,33 +147,53 @@ export async function POST(req: Request) {
         if (!refSnap.empty) {
           referrerDoc = refSnap.docs[0];
         } else {
-          // Fallback by doc id
-          const idDoc = await db.collection('users').doc(cleanRefCode).get();
-          if (idDoc.exists) {
-            referrerDoc = idDoc;
+          const codeSnap = await db.collection('users').where('referralCode', '==', cleanRefCode).limit(1).get();
+          if (!codeSnap.empty) {
+            referrerDoc = codeSnap.docs[0];
+          } else {
+            // Fallback by doc id
+            const idDoc = await db.collection('users').doc(cleanRefCode).get();
+            if (idDoc.exists) {
+              referrerDoc = idDoc;
+            }
           }
         }
 
         if (referrerDoc && referrerDoc.id !== newAuthUser.uid) {
-          await referrerDoc.ref.update({
-            referralCount: FieldValue.increment(1),
-            referredFriends: FieldValue.arrayUnion({
-              uid: newAuthUser.uid,
-              name: fullName.trim(),
-              joinedAt: new Date().toISOString()
-            })
-          });
+          const referrerData = referrerDoc.data() || {};
 
-          // Create notification for referrer
-          await db.collection('notifications').add({
-            userId: referrerDoc.id,
-            type: 'connection',
-            title: '🎉 Referral Joined!',
-            message: `${fullName.trim()} joined Rhockstar Connect using your referral link!`,
-            link: '/referrals',
-            read: false,
-            createdAt: FieldValue.serverTimestamp(),
-          });
+          await Promise.all([
+            db.collection('users').doc(newAuthUser.uid).update({
+              referredBy: referrerDoc.id,
+              referredByCode: cleanRefCode,
+            }),
+            referrerDoc.ref.update({
+              referralCount: FieldValue.increment(1),
+              referredFriends: FieldValue.arrayUnion({
+                uid: newAuthUser.uid,
+                name: fullName.trim(),
+                joinedAt: new Date().toISOString()
+              })
+            }),
+            db.collection('referrals').add({
+              referrerId: referrerDoc.id,
+              referrerName: referrerData.fullName || referrerData.username || 'Promoter',
+              referrerUsername: referrerData.username || cleanRefCode,
+              referredUserId: newAuthUser.uid,
+              referredName: fullName.trim(),
+              codeUsed: cleanRefCode,
+              createdAt: FieldValue.serverTimestamp(),
+            }),
+            db.collection('notifications').add({
+              userId: referrerDoc.id,
+              type: 'connection',
+              title: '🎉 Referral Joined!',
+              message: `${fullName.trim()} joined Rhockstar Connect using your referral link!`,
+              link: '/referrals',
+              read: false,
+              createdAt: FieldValue.serverTimestamp(),
+            }),
+          ]);
         }
       } catch (refErr) {
         console.warn('Referral recording warning:', refErr);

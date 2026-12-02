@@ -16,7 +16,8 @@ import {
   CheckCircle2, 
   Calendar,
   Gift,
-  Eye
+  Eye,
+  RotateCcw
 } from "lucide-react";
 import Image from "next/image";
 import { auth } from "@/lib/firebase";
@@ -26,6 +27,7 @@ import {
   toggleUserBan, 
   deleteUserAdmin, 
   grantUserSubscription, 
+  resetReferralCountsAdmin,
   AdminUser 
 } from "@/lib/services/admin";
 
@@ -182,8 +184,14 @@ export default function AdminUsersPage() {
     if (filterTab === "admin") return u.role === "admin";
     if (filterTab === "banned") return u.isBanned === true;
     if (filterTab === "premium") return u.subscriptionStatus === "active" && u.subscriptionTier !== "free";
+    if ((filterTab as string) === "referrers") return (u.referralCount || 0) > 0;
 
     return true;
+  }).sort((a, b) => {
+    if ((filterTab as string) === "referrers") {
+      return (b.referralCount || 0) - (a.referralCount || 0);
+    }
+    return 0;
   });
 
   return (
@@ -244,6 +252,7 @@ export default function AdminUsersPage() {
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
           {[
             { id: "all", label: "All Users" },
+            { id: "referrers", label: "Top Referrers" },
             { id: "admin", label: "Admins" },
             { id: "premium", label: "Premium" },
             { id: "banned", label: "Banned" },
@@ -304,8 +313,19 @@ export default function AdminUsersPage() {
                           )}
                         </div>
                         <div className="min-w-0">
-                          <p className="font-bold text-white truncate group-hover:text-rose-400 transition-colors">
-                            {user.fullName}
+                          <p className="font-bold text-white truncate group-hover:text-rose-400 transition-colors flex items-center gap-2">
+                            <span
+                              title={`${user.referralCount || 0} Total Referrals`}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold shrink-0 border ${
+                                (user.referralCount || 0) > 0
+                                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                  : "bg-slate-800 text-slate-400 border-white/10"
+                              }`}
+                            >
+                              <Gift className="w-3 h-3" />
+                              {user.referralCount || 0}
+                            </span>
+                            <span className="truncate">{user.fullName}</span>
                           </p>
                           <p className="text-xs text-slate-400 truncate">@{user.username} • {user.email}</p>
                         </div>
@@ -506,9 +526,31 @@ export default function AdminUsersPage() {
                 <p className="text-xs font-mono text-slate-400 truncate mt-1">{selectedUser.uid}</p>
               </div>
 
-              <div className="bg-slate-950 p-4 rounded-2xl border border-white/5">
-                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Referrals</p>
-                <p className="text-sm font-semibold text-white mt-1">{selectedUser.referralCount || 0} Members Invited</p>
+              <div className="bg-slate-950 p-4 rounded-2xl border border-white/5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Referrals</p>
+                  <p className="text-sm font-semibold text-white mt-1">{selectedUser.referralCount || 0} Members Invited</p>
+                </div>
+                {(selectedUser.referralCount || 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!confirm(`Reset ${selectedUser.fullName}'s referral count to 0?`)) return;
+                      const res = await resetReferralCountsAdmin('single', selectedUser.uid);
+                      if (res.success) {
+                        setSelectedUser({ ...selectedUser, referralCount: 0 });
+                        showToast(`Reset ${selectedUser.fullName}'s referral count to 0`);
+                        loadUsers();
+                      } else {
+                        showToast(res.error || 'Failed to reset referral count');
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold border border-white/10 flex items-center gap-1 shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset
+                  </button>
+                )}
               </div>
             </div>
 

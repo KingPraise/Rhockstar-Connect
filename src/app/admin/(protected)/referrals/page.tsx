@@ -12,11 +12,13 @@ import {
   Loader2, 
   CheckCircle2, 
   Sparkles,
-  Calendar
+  Calendar,
+  RotateCcw
 } from "lucide-react";
 import { 
   getAdminReferralOverview, 
   grantUserBonusReferrals, 
+  resetReferralCountsAdmin,
   AdminReferralLog,
   getAllUsersAdmin,
   AdminUser
@@ -31,12 +33,31 @@ export default function AdminReferralsPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [search, setSearch] = useState("");
   
-  // Bonus Grant Modal
+  // Bonus Grant & Reset Modals
   const [grantModalOpen, setGrantModalOpen] = useState(false);
+  const [resetAllModalOpen, setResetAllModalOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState("");
   const [daysToGrant, setDaysToGrant] = useState(7);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleResetReferrals = async (mode: 'single' | 'all', targetUid?: string, targetName?: string) => {
+    if (mode === 'single' && !confirm(`Reset ${targetName || 'this user'}'s referral count to 0?`)) {
+      return;
+    }
+    setIsSubmitting(true);
+    setFeedbackMsg(null);
+    const res = await resetReferralCountsAdmin(mode, targetUid);
+    setIsSubmitting(false);
+
+    if (res.success) {
+      setFeedbackMsg({ type: 'success', text: res.message || 'Referral counts reset successfully!' });
+      setResetAllModalOpen(false);
+      loadData();
+    } else {
+      setFeedbackMsg({ type: 'error', text: res.error || 'Failed to reset referral counts.' });
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -100,13 +121,24 @@ export default function AdminReferralsPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => setGrantModalOpen(true)}
-          className="py-2.5 px-5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 text-white font-bold text-sm flex items-center gap-2 shadow-lg hover:scale-105 transition-all self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Grant User Bonus</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <button
+            onClick={() => setResetAllModalOpen(true)}
+            disabled={isSubmitting}
+            className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 font-bold text-sm flex items-center gap-2 transition-all"
+          >
+            <RotateCcw className="w-4 h-4 text-amber-400" />
+            <span>Reset All Counts</span>
+          </button>
+
+          <button
+            onClick={() => setGrantModalOpen(true)}
+            className="py-2.5 px-5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 text-white font-bold text-sm flex items-center gap-2 shadow-lg hover:scale-105 transition-all"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Grant User Bonus</span>
+          </button>
+        </div>
       </div>
 
       {feedbackMsg && (
@@ -199,7 +231,14 @@ export default function AdminReferralsPage() {
                     <td className="py-4 px-4 font-bold text-white">
                       {idx === 0 ? "🥇 1st" : idx === 1 ? "🥈 2nd" : idx === 2 ? "🥉 3rd" : `#${idx + 1}`}
                     </td>
-                    <td className="py-4 px-4 font-bold text-white">{item.name}</td>
+                    <td className="py-4 px-4 font-bold text-white">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-extrabold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                          {item.count}
+                        </span>
+                        <span>{item.name}</span>
+                      </div>
+                    </td>
                     <td className="py-4 px-4">
                       <span className="bg-slate-800 border border-white/10 text-amber-300 font-mono text-xs py-1 px-2.5 rounded-lg">
                         {item.code}
@@ -208,13 +247,24 @@ export default function AdminReferralsPage() {
                     <td className="py-4 px-4 font-bold text-emerald-400">{item.count} users</td>
                     <td className="py-4 px-4 text-purple-300">{item.count * 7} Days Pro</td>
                     <td className="py-4 px-4 text-right">
-                      <button
-                        onClick={() => handleGrantBonus(item.id, 7)}
-                        disabled={isSubmitting}
-                        className="py-1.5 px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-xs font-bold transition-all border border-rose-500/30"
-                      >
-                        + Grant +7 Days Bonus
-                      </button>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          onClick={() => handleGrantBonus(item.id, 7)}
+                          disabled={isSubmitting}
+                          className="py-1.5 px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-300 text-xs font-bold transition-all border border-rose-500/30"
+                        >
+                          +7 Days Pro
+                        </button>
+                        <button
+                          onClick={() => handleResetReferrals('single', item.id, item.name)}
+                          disabled={isSubmitting}
+                          className="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition-all border border-white/10 flex items-center gap-1"
+                          title="Reset user's referral count"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Reset
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -309,7 +359,7 @@ export default function AdminReferralsPage() {
                   <option value="">Select a user...</option>
                   {users.map(u => (
                     <option key={u.uid} value={u.uid}>
-                      {u.fullName} (@{u.username})
+                      [{u.referralCount || 0} refs] {u.fullName} (@{u.username})
                     </option>
                   ))}
                 </select>
@@ -341,6 +391,46 @@ export default function AdminReferralsPage() {
                 className="flex-1 py-3 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 text-white font-bold hover:scale-105 transition-all text-sm disabled:opacity-50 flex items-center justify-center"
               >
                 {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : "Grant Reward"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RESET ALL REFERRALS CONFIRMATION MODAL */}
+      {resetAllModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => !isSubmitting && setResetAllModalOpen(false)} />
+          <div className="neo-card p-8 bg-slate-900 border border-amber-500/30 rounded-3xl max-w-md w-full relative z-10 shadow-2xl space-y-5">
+            <div className="flex justify-between items-center">
+              <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                <RotateCcw className="w-5 h-5 text-amber-400" />
+                Reset All Referral Counts
+              </h3>
+              <button
+                onClick={() => !isSubmitting && setResetAllModalOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              This will reset every user&apos;s <code className="text-amber-300">referralCount</code> to <strong>0</strong> and clear the referral campaign logs so you can start a fresh weekly growth campaign.
+            </p>
+            <div className="flex gap-3 pt-2">
+              <button
+                onClick={() => setResetAllModalOpen(false)}
+                disabled={isSubmitting}
+                className="flex-1 py-3 rounded-xl bg-slate-800 text-slate-300 font-bold hover:bg-slate-700 transition-colors text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={isSubmitting}
+                onClick={() => handleResetReferrals('all')}
+                className="flex-1 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold transition-all text-sm disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : "Confirm Reset All"}
               </button>
             </div>
           </div>
