@@ -78,7 +78,12 @@ To guarantee that registration and onboarding remain 100% stable at scale (thous
    - Client Firestore security rules exist to protect authenticated user data from unauthorized tampering and scraping.
    - Never write code that assumes unauthenticated guests can query or write to protected collections like `/users`.
 
-3. **Mandatory Auth Health Verification**:
+3. **Non-Destructive Login & Account Data-Integrity Guardrails**:
+   - **NEVER overwrite `users/{uid}` from client-side login or auth listeners**: Client-side `loginUser` / `AuthProvider` MUST NEVER execute `setDoc(doc(db, 'users', uid), fallbackProfile)` on a `getDoc` miss (a flaky mobile network or empty local cache can return `exists() === false` and wipe an active user's username, rank, streak, and stats).
+   - **Server-Only Profile Healing with Atomic `create()`**: Any missing-profile recovery MUST run server-side via Firebase Admin SDK using `docRef.create(...)` (which atomically fails if the document already exists) rather than `set(...)`.
+   - **Safe Profile & Username Updates**: Username inputs must use `autoComplete="off"`, only submit `username` when intentionally changed after uniqueness/reserved checks, log changes to `audit_logs`, and never bundle cross-user `notifications` writes into the same client `writeBatch` as `posts`.
+
+4. **Mandatory Auth Health Verification**:
    - Whenever authentication, onboarding, security rules, or user models are modified, always execute the automated auth health suite:
      `npm run test:auth`
    - Confirm all 5 probes pass before proceeding with local build validation (`npm run build`) and deployment.
