@@ -199,49 +199,28 @@ export const loginUser = async (emailOrUsername: string, password: string, remem
     try {
       const userCredential = await signInWithEmailAndPassword(auth, emailToUse, password);
       
-      // Check if banned & auto-heal missing profile document (verify against server first so cache misses never overwrite)
+      // Check if banned against Firestore server (never overwrite an existing profile on cache/network miss)
       const userDocRef = doc(db, "users", userCredential.user.uid);
-      let userDocSnap;
+      let userDocSnap: any = null;
       try {
         userDocSnap = await getDocFromServer(userDocRef);
       } catch {
-        userDocSnap = await getDoc(userDocRef);
+        try {
+          userDocSnap = await getDoc(userDocRef);
+        } catch {
+          userDocSnap = null;
+        }
       }
-      if (userDocSnap.exists() && userDocSnap.data().isBanned) {
+
+      if (userDocSnap?.exists() && userDocSnap.data().isBanned) {
         await signOut(auth);
         return { user: null, error: "Your account has been banned due to policy violations." };
       }
 
-      if (!userDocSnap.exists()) {
-        // Auto-heal missing profile document so user is never broken or invisible
-        const rawEmailName = (userCredential.user.email?.split('@')[0] || "user")
-          .toLowerCase()
-          .replace(/[^a-z0-9_]/g, '')
-          .slice(0, 15);
-        const generatedUsername = `${rawEmailName}${Math.floor(100 + Math.random() * 900)}`;
-
-        const fallbackProfile = {
-          uid: userCredential.user.uid,
-          fullName: userCredential.user.displayName || userCredential.user.email?.split('@')[0] || "Rhockstar Member",
-          username: generatedUsername,
-          email: userCredential.user.email || emailToUse,
-          accountType: "standard",
-          bio: "",
-          headline: "",
-          location: { city: "", state: "", country: "" },
-          stats: { posts: 0, followers: 0, following: 0, connections: 0 },
-          referralCode: generatedUsername,
-          referralCount: 0,
-          referredFriends: [],
-          claimedRewards: [],
-          createdAt: serverTimestamp(),
-          lastLogin: serverTimestamp(),
-        };
-
-        await setDoc(userDocRef, fallbackProfile);
+      if (userDocSnap?.exists()) {
+        await setDoc(userDocRef, { lastLogin: serverTimestamp() }, { merge: true }).catch(() => {});
       } else {
-        const updateData: any = { lastLogin: serverTimestamp() };
-        await setDoc(userDocRef, updateData, { merge: true });
+        console.warn("User profile document not found or offline during login; skipping destructive client fallback.");
       }
 
       await syncAuthStore(userCredential.user.uid, userCredential.user);
