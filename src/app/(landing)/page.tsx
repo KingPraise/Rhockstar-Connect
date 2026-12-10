@@ -67,30 +67,8 @@ const navLinks = [
   { label: "Home", href: "#home" },
   { label: "Explore", href: "#explore" },
   { label: "Features", href: "#features" },
+  { label: "Business Model", href: "#business-model" },
   { label: "About", href: "#about" },
-];
-
-const stats = [
-  {
-    value: 10,
-    suffix: "K+",
-    label: "Active members",
-  },
-  {
-    value: 25,
-    suffix: "K+",
-    label: "Matches & connections",
-  },
-  {
-    value: 500,
-    suffix: "+",
-    label: "Jobs & opportunities",
-  },
-  {
-    value: 100,
-    suffix: "+",
-    label: "Public communities",
-  },
 ];
 
 /* =========================================================
@@ -169,6 +147,24 @@ export default function Home() {
   const router = useRouter();
   const { profile, user, isLoading } = useAuthStore();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [liveStats, setLiveStats] = useState({
+    members: 0,
+    connections: 0,
+    jobs: 0,
+    communities: 0,
+    posts: 0,
+  });
+
+  useEffect(() => {
+    fetch("/api/public/stats")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.members === "number") {
+          setLiveStats(data);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -425,21 +421,27 @@ export default function Home() {
 
                 <div className="mt-8 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[10px] text-white/40 sm:text-[11px] lg:justify-start">
                   <span>
-                    <strong className="font-semibold text-white">500+</strong>{" "}
-                    early members
+                    <strong className="font-semibold text-white">
+                      {liveStats.members > 0 ? `${liveStats.members.toLocaleString()}+` : "Live"}
+                    </strong>{" "}
+                    verified members
                   </span>
 
                   <span className="h-1 w-1 rounded-full bg-white/25" />
 
                   <span>
-                    <strong className="font-semibold text-white">Real-time</strong>{" "}
+                    <strong className="font-semibold text-white">
+                      {liveStats.communities > 0 ? `${liveStats.communities}+` : "Active"}
+                    </strong>{" "}
                     communities
                   </span>
 
                   <span className="h-1 w-1 rounded-full bg-white/25" />
 
                   <span>
-                    <strong className="font-semibold text-white">Verified</strong>{" "}
+                    <strong className="font-semibold text-white">
+                      {liveStats.jobs > 0 ? `${liveStats.jobs}+` : "Open"}
+                    </strong>{" "}
                     opportunities
                   </span>
                 </div>
@@ -520,7 +522,7 @@ export default function Home() {
                     </p>
 
                     <p className="mt-1 text-[8px] text-white/40">
-                      8.2K members
+                      Active discussions
                     </p>
                   </div>
                 </div>
@@ -530,12 +532,17 @@ export default function Home() {
         </section>
 
         {/* =====================================================
-            ANIMATED STATS
+            ANIMATED STATS (LIVE FROM FIRESTORE)
         ===================================================== */}
 
         <section className="border-b border-white/[0.06] bg-[#0B1120] text-white">
           <div className="mx-auto grid max-w-[1280px] grid-cols-2 lg:grid-cols-4">
-            {stats.map((stat, index) => (
+            {[
+              { value: liveStats.members, suffix: "", label: "Registered members" },
+              { value: liveStats.posts, suffix: "", label: "Community posts" },
+              { value: liveStats.jobs, suffix: "", label: "Jobs & opportunities" },
+              { value: liveStats.communities, suffix: "", label: "Public communities" },
+            ].map((stat, index) => (
               <div
                 key={stat.label}
                 className={[
@@ -756,6 +763,67 @@ export default function Home() {
                 <div className="absolute inset-0 bg-gradient-to-t from-[#020617]/25 via-transparent to-transparent" />
               </div>
             </article>
+          </div>
+        </section>
+
+        {/* =====================================================
+            COMMERCIAL MODEL
+        ===================================================== */}
+
+        <section
+          id="business-model"
+          className="border-t border-[#020617]/[0.08] bg-[#E8EBF0] text-[#020617]"
+        >
+          <div className="mx-auto max-w-[1280px] px-4 py-20 sm:px-6 sm:py-24 lg:px-8 xl:px-10">
+            <div className="max-w-[640px]">
+              <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#020617]/60">
+                Commercial Model
+              </span>
+              <h2 className="mt-4 text-[30px] font-semibold leading-[1.08] tracking-[-0.04em] sm:text-[40px]">
+                Built with three live revenue engines.
+              </h2>
+              <p className="mt-4 text-[14px] leading-6 text-[#4E596B] sm:text-[15px]">
+                Rhockstar Connect combines free community growth with recurring member subscriptions, employer hiring tools, and self-serve native advertising.
+              </p>
+            </div>
+
+            <div className="mt-12 grid gap-5 md:grid-cols-3">
+              <div className="rounded-[22px] border border-[#020617]/10 bg-white p-6 shadow-sm">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#4E596B]">
+                  01 • Subscriptions
+                </p>
+                <h3 className="mt-3 text-[20px] font-semibold tracking-[-0.02em]">
+                  Pro &amp; Elite Memberships
+                </h3>
+                <p className="mt-2 text-[13px] leading-6 text-[#4E596B]">
+                  Monthly plans (from ₦3,000 / $2) unlocking verified badges, profile boosts, unlimited dating swipes, and visitor insights.
+                </p>
+              </div>
+
+              <div className="rounded-[22px] border border-[#020617]/10 bg-white p-6 shadow-sm">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#4E596B]">
+                  02 • B2B Hiring
+                </p>
+                <h3 className="mt-3 text-[20px] font-semibold tracking-[-0.02em]">
+                  Employer Portal &amp; ATS
+                </h3>
+                <p className="mt-2 text-[13px] leading-6 text-[#4E596B]">
+                  Companies create verified employer pages, publish job opportunities, and manage applicants end-to-end inside Rhockstar Connect.
+                </p>
+              </div>
+
+              <div className="rounded-[22px] border border-[#020617]/10 bg-white p-6 shadow-sm">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#4E596B]">
+                  03 • Self-Serve Ads
+                </p>
+                <h3 className="mt-3 text-[20px] font-semibold tracking-[-0.02em]">
+                  Sponsored Feed Campaigns
+                </h3>
+                <p className="mt-2 text-[13px] leading-6 text-[#4E596B]">
+                  Businesses launch sponsored feed posts with Flutterwave checkout and real-time impression and click-through analytics.
+                </p>
+              </div>
+            </div>
           </div>
         </section>
 

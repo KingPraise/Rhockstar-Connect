@@ -2,12 +2,39 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Users, CreditCard, Shield, TrendingUp, AlertTriangle, CheckCircle, Activity, Star, Settings, UserCheck, Gift } from "lucide-react";
+import { Users, CreditCard, Shield, TrendingUp, AlertTriangle, CheckCircle, Activity, Star, Settings, UserCheck, Gift, Copy, Check } from "lucide-react";
 import { getAllUsersAdmin, getSystemReports, AdminUser, AdminReport } from "@/lib/services/admin";
+import { auth } from "@/lib/firebase";
+
+interface TractionData {
+  generatedAt: string;
+  growth: { totalUsers: number; newUsers7d: number; newUsers30d: number; referralSignups: number };
+  engagement: {
+    dau: number;
+    wau: number;
+    mau: number;
+    stickinessPct: number;
+    totalPosts: number;
+    posts7d: number;
+    communities: number;
+    acceptedConnections: number;
+    mutualMatches: number;
+    jobs: number;
+    jobApplications: number;
+  };
+  commercial: {
+    paidSubscribers: number;
+    paidAds: number;
+    estimatedMRRUSD: number;
+    paidConversionPct: number;
+  };
+}
 
 export default function AdminDashboardPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [reports, setReports] = useState<AdminReport[]>([]);
+  const [traction, setTraction] = useState<TractionData | null>(null);
+  const [copiedTraction, setCopiedTraction] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -18,10 +45,39 @@ export default function AdminDashboardPage() {
       ]);
       if (uRes.success) setUsers(uRes.users);
       if (rRes.success) setReports(rRes.reports);
+
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        if (token) {
+          const tRes = await fetch('/api/admin/traction', {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          const tData = await tRes.json().catch(() => ({}));
+          if (tRes.ok && tData.success) {
+            setTraction(tData);
+          }
+        }
+      } catch {
+        // Ignore traction fetch failure
+      }
       setLoading(false);
     }
     loadStats();
   }, []);
+
+  const handleCopyInvestorReport = () => {
+    if (!traction) return;
+    const summary = [
+      `Rhockstar Connect — Live Traction Snapshot (${new Date(traction.generatedAt).toLocaleDateString()})`,
+      `• Registered Users: ${traction.growth.totalUsers} (+${traction.growth.newUsers7d} last 7d, +${traction.growth.newUsers30d} last 30d, ${traction.growth.referralSignups} via referrals)`,
+      `• Engagement: DAU ${traction.engagement.dau} | WAU ${traction.engagement.wau} | MAU ${traction.engagement.mau} (${traction.engagement.stickinessPct}% DAU/MAU stickiness)`,
+      `• Activity: ${traction.engagement.totalPosts} posts (${traction.engagement.posts7d} last 7d) | ${traction.engagement.communities} communities | ${traction.engagement.acceptedConnections} connections | ${traction.engagement.mutualMatches} dating matches | ${traction.engagement.jobs} jobs (${traction.engagement.jobApplications} applications)`,
+      `• Commercial: ${traction.commercial.paidSubscribers} paid subscribers (${traction.commercial.paidConversionPct}% conversion) | ${traction.commercial.paidAds} paid ads | ~$${traction.commercial.estimatedMRRUSD} MRR`,
+    ].join('\n');
+    navigator.clipboard.writeText(summary);
+    setCopiedTraction(true);
+    setTimeout(() => setCopiedTraction(false), 2500);
+  };
 
   const totalUsers = users.length;
   const isPaid = (u: AdminUser) => u.subscriptionSource === "paid" || u.acquisitionType === "paid";
@@ -80,6 +136,68 @@ export default function AdminDashboardPage() {
           </div>
         ))}
       </div>
+
+      {/* INVESTOR TRACTION & RETENTION TELEMETRY */}
+      {traction && (
+        <div className="p-6 bg-slate-900/90 border border-emerald-500/20 rounded-2xl shadow-2xl space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <Activity className="w-5 h-5 text-emerald-400" />
+                Investor Traction &amp; Retention Metrics
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Live verifiable engagement, network effects, and commercial conversion data
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyInvestorReport}
+              className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center gap-2 self-start sm:self-auto transition-colors"
+            >
+              {copiedTraction ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copiedTraction ? "Copied Snapshot!" : "Copy Investor Overview"}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-white/5">
+              <p className="text-[10px] font-bold uppercase text-slate-400">DAU / WAU / MAU</p>
+              <p className="text-lg font-extrabold text-white mt-1">
+                {traction.engagement.dau} / {traction.engagement.wau} / {traction.engagement.mau}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-white/5">
+              <p className="text-[10px] font-bold uppercase text-slate-400">Stickiness (DAU/MAU)</p>
+              <p className="text-lg font-extrabold text-emerald-400 mt-1">{traction.engagement.stickinessPct}%</p>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-white/5">
+              <p className="text-[10px] font-bold uppercase text-slate-400">New Signups (7d / 30d)</p>
+              <p className="text-lg font-extrabold text-sky-400 mt-1">
+                +{traction.growth.newUsers7d} / +{traction.growth.newUsers30d}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-white/5">
+              <p className="text-[10px] font-bold uppercase text-slate-400">Posts (Total / 7d)</p>
+              <p className="text-lg font-extrabold text-white mt-1">
+                {traction.engagement.totalPosts} / +{traction.engagement.posts7d}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-white/5">
+              <p className="text-[10px] font-bold uppercase text-slate-400">Connections &amp; Matches</p>
+              <p className="text-lg font-extrabold text-purple-300 mt-1">
+                {traction.engagement.acceptedConnections} / {traction.engagement.mutualMatches}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-white/5">
+              <p className="text-[10px] font-bold uppercase text-slate-400">Paid Conv. &amp; Ads</p>
+              <p className="text-lg font-extrabold text-amber-300 mt-1">
+                {traction.commercial.paidConversionPct}% / {traction.commercial.paidAds} ads
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* QUICK ACTIONS GRID */}
       <div className="p-6 bg-slate-900/90 border border-rose-500/10 rounded-2xl shadow-2xl space-y-4">
