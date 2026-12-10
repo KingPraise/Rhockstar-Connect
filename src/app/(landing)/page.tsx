@@ -425,21 +425,21 @@ export default function Home() {
 
                 <div className="mt-8 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[10px] text-white/40 sm:text-[11px] lg:justify-start">
                   <span>
-                    <strong className="font-semibold text-white">10K+</strong>{" "}
-                    members
-                  </span>
-
-                  <span className="h-1 w-1 rounded-full bg-white/25" />
-
-                  <span>
-                    <strong className="font-semibold text-white">25K+</strong>{" "}
-                    connections
-                  </span>
-
-                  <span className="h-1 w-1 rounded-full bg-white/25" />
-
-                  <span>
                     <strong className="font-semibold text-white">500+</strong>{" "}
+                    early members
+                  </span>
+
+                  <span className="h-1 w-1 rounded-full bg-white/25" />
+
+                  <span>
+                    <strong className="font-semibold text-white">Real-time</strong>{" "}
+                    communities
+                  </span>
+
+                  <span className="h-1 w-1 rounded-full bg-white/25" />
+
+                  <span>
+                    <strong className="font-semibold text-white">Verified</strong>{" "}
                     opportunities
                   </span>
                 </div>

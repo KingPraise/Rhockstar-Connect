@@ -4,20 +4,20 @@ import { adminDb, adminAuth } from '@/lib/firebase-admin';
 // Minimum acceptable price thresholds across supported currencies
 const MIN_PRICING: Record<string, Record<string, number>> = {
   pro: {
-    NGN: 4500, // standard 5,000 NGN (with slight buffer for gateway rounding)
-    USD: 3,
-    EUR: 3,
-    GBP: 2.5,
-    GHS: 40,
-    KES: 400
+    NGN: 2800, // standard $2 = 3,000 NGN (with buffer for gateway rounding)
+    USD: 1.8,
+    EUR: 1.7,
+    GBP: 1.4,
+    GHS: 25,
+    KES: 250
   },
   elite: {
-    NGN: 14000, // standard 15,000 NGN
-    USD: 9,
-    EUR: 9,
-    GBP: 7.5,
-    GHS: 120,
-    KES: 1200
+    NGN: 7000, // standard $5 = 7,500 NGN
+    USD: 4.5,
+    EUR: 4.2,
+    GBP: 3.6,
+    GHS: 65,
+    KES: 600
   },
   ad: {
     NGN: 4500,

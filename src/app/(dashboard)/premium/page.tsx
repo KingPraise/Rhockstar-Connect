@@ -40,21 +40,30 @@ const PaymentButton = ({ tier, profile, currency, formatPrice, onSuccess, disabl
   const handleFlutterPayment = useFlutterwave(config);
 
   const handleClick = () => {
+    if (!config.public_key) {
+      toast.error("Payment gateway is not configured yet. Please contact support.");
+      return;
+    }
     setIsProcessing(true);
-    handleFlutterPayment({
-      callback: (response) => {
-        if (response.status === 'successful' || response.status === 'completed') {
-          onSuccess(tier, response.transaction_id);
-        } else {
+    try {
+      handleFlutterPayment({
+        callback: (response) => {
+          if (response.status === 'successful' || response.status === 'completed') {
+            onSuccess(tier, response.transaction_id);
+          } else {
+            setIsProcessing(false);
+            toast.error("Payment was not successful.");
+          }
+          closePaymentModal();
+        },
+        onClose: () => {
           setIsProcessing(false);
-          toast.error("Payment was not successful.");
-        }
-        closePaymentModal();
-      },
-      onClose: () => {
-        setIsProcessing(false);
-      },
-    });
+        },
+      });
+    } catch {
+      setIsProcessing(false);
+      toast.error("Could not open payment checkout. Please try again.");
+    }
   };
 
   return (

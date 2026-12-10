@@ -68,6 +68,15 @@ export async function registerNativePush(
   onNavigate?: (path: string) => void
 ): Promise<boolean> {
   if (!isNativeMobile() || !userId) return false;
+
+  // Prevent native Android IllegalStateException crash when google-services.json is not yet bundled
+  if (
+    Capacitor.getPlatform() === 'android' &&
+    process.env.NEXT_PUBLIC_NATIVE_PUSH_ENABLED !== 'true'
+  ) {
+    return false;
+  }
+
   try {
     const { PushNotifications } = await import('@capacitor/push-notifications');
 
