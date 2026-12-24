@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "17083340747",
+    "project_id": "rhockstar-connect-v2",
+    "storage_bucket": "rhockstar-connect-v2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:17083340747:android:88c4c3c77c515c0ec4484e",
+        "android_client_info": {
+          "package_name": "com.rhockstarconnect.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "17083340747-6u64si4sbjjfmjme4aovqudp3f86pmt1.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCvxC-I2Lpl-59OKJbdQUH-O0cQHGkCVQw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "17083340747-6u64si4sbjjfmjme4aovqudp3f86pmt1.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

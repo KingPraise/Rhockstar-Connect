@@ -69,10 +69,10 @@ export async function registerNativePush(
 ): Promise<boolean> {
   if (!isNativeMobile() || !userId) return false;
 
-  // Prevent native Android IllegalStateException crash when google-services.json is not yet bundled
+  // Native Android FCM is enabled now that google-services.json is bundled; allow explicit opt-out via env
   if (
     Capacitor.getPlatform() === 'android' &&
-    process.env.NEXT_PUBLIC_NATIVE_PUSH_ENABLED !== 'true'
+    process.env.NEXT_PUBLIC_NATIVE_PUSH_ENABLED === 'false'
   ) {
     return false;
   }
