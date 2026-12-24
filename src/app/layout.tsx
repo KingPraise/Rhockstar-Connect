@@ -4,7 +4,6 @@ import "./globals.css";
 
 import AuthProvider from "@/components/providers/AuthProvider";
 import NativeBridgeProvider from "@/components/providers/NativeBridgeProvider";
-import NextTopLoader from "nextjs-toploader";
 import ToastProvider from "@/components/ui/ToastProvider";
 import AIAssistantWidget from "@/components/ai/AIAssistantWidget";
 import AnalyticsProvider from "@/components/AnalyticsProvider";
@@ -98,12 +97,11 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="Rhockstar Connect" />
         <meta name="application-name" content="Rhockstar Connect" />
-        <meta name="theme-color" content="#000b29" />
+        <meta name="theme-color" content="#0f172a" />
       </head>
       <body className="font-sans">
         <AuthProvider>
           <NativeBridgeProvider />
-          <NextTopLoader />
 
           {children}
 
