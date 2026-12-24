@@ -7,6 +7,7 @@ import { Plus, Briefcase, Users, Activity, Eye, Trash2, Loader2, Crown, Sparkles
 import Link from "next/link";
 import { toast } from "react-hot-toast";
 import JobImportModal from "@/components/jobs/JobImportModal";
+import BottomSheet from "@/components/ui/BottomSheet";
 import { ParsedJobData } from "@/lib/utils/jobParser";
 
 export default function EmployerDashboardPage() {
@@ -15,6 +16,8 @@ export default function EmployerDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [showPostModal, setShowPostModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [jobToDelete, setJobToDelete] = useState<JobListing | null>(null);
+  const [deletingJob, setDeletingJob] = useState(false);
 
   // New Job Form State
   const [title, setTitle] = useState("");
@@ -92,17 +95,22 @@ export default function EmployerDashboardPage() {
     }
   };
 
-  const handleDeleteJob = async (job: JobListing) => {
-    if (typeof window !== "undefined" && !window.confirm(`Delete "${job.title}" permanently?`)) {
-      return;
-    }
-    const res = await deleteJob(job.id);
+  const handleDeleteJob = (job: JobListing) => {
+    setJobToDelete(job);
+  };
+
+  const confirmDeleteJob = async () => {
+    if (!jobToDelete) return;
+    setDeletingJob(true);
+    const res = await deleteJob(jobToDelete.id);
     if (res.success) {
-      setJobs((prev) => prev.filter((j) => j.id !== job.id));
+      setJobs((prev) => prev.filter((j) => j.id !== jobToDelete.id));
       toast.success("Job post deleted.");
+      setJobToDelete(null);
     } else {
       toast.error(res.error || "Failed to delete job post");
     }
+    setDeletingJob(false);
   };
 
   const isEmployer = profile?.accountType === 'employer' || profile?.role === 'admin' || (profile as any)?.role === 'employer';
@@ -493,6 +501,40 @@ export default function EmployerDashboardPage() {
         onClose={() => setShowImportModal(false)}
         onImport={handleImportJob}
       />
+
+      {/* Native Bottom-Sheet Delete Confirmation */}
+      <BottomSheet
+        isOpen={Boolean(jobToDelete)}
+        onClose={() => !deletingJob && setJobToDelete(null)}
+        title="Delete Job Posting"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-300 leading-relaxed">
+            Are you sure you want to permanently delete{" "}
+            <span className="font-bold text-white">&ldquo;{jobToDelete?.title}&rdquo;</span>?
+            This action cannot be undone.
+          </p>
+          <div className="flex items-center gap-3 pt-1">
+            <button
+              type="button"
+              disabled={deletingJob}
+              onClick={() => setJobToDelete(null)}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deletingJob}
+              onClick={confirmDeleteJob}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {deletingJob ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              <span>{deletingJob ? "Deleting..." : "Delete Job"}</span>
+            </button>
+          </div>
+        </div>
+      </BottomSheet>
     </div>
   );
 }

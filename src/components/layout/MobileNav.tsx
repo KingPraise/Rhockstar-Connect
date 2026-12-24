@@ -3,34 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, Heart, Briefcase, MessageSquare, User } from "lucide-react";
-import { useEffect, useState } from "react";
 import { useAuthStore } from "@/store/useAuthStore";
+import { triggerHaptic } from "@/lib/mobile/capacitorBridge";
 
 export default function MobileNav() {
   const pathname = usePathname();
   const { unreadMessages, unreadCommunities } = useAuthStore();
-  const [isVisible, setIsVisible] = useState(true);
-  const [lastScrollY, setLastScrollY] = useState(0);
-
-  useEffect(() => {
-    const handleScroll = (e: Event) => {
-      const currentScrollY = (e.target as HTMLElement).scrollTop;
-      
-      // Hide if scrolled down more than 10px and beyond 50px from top
-      if (currentScrollY > lastScrollY + 10 && currentScrollY > 50) {
-        setIsVisible(false);
-      } 
-      // Show if scrolled up more than 10px or close to top
-      else if (currentScrollY < lastScrollY - 10 || currentScrollY < 50) {
-        setIsVisible(true);
-      }
-      
-      setLastScrollY(currentScrollY);
-    };
-
-    document.getElementById("main-scroll-container")?.addEventListener("scroll", handleScroll, { passive: true });
-    return () => document.getElementById("main-scroll-container")?.removeEventListener("scroll", handleScroll);
-  }, [lastScrollY]);
 
   const navItems = [
     { name: "Home", href: "/feed", icon: Home },
@@ -41,8 +19,8 @@ export default function MobileNav() {
   ];
 
   return (
-    <nav className={`md:hidden fixed left-0 right-0 bg-slate-900/90 backdrop-blur-xl border-t border-white/10 z-50 pb-safe shadow-[0_-10px_40px_rgba(0,0,0,0.5)] transition-all duration-300 ease-in-out ${isVisible ? 'bottom-0 translate-y-0 opacity-100' : '-bottom-[120px] translate-y-full opacity-0 pointer-events-none'}`}>
-      <div className="flex items-center justify-around px-2 py-3">
+    <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-slate-900/95 backdrop-blur-xl border-t border-white/10 z-50 pb-safe shadow-[0_-10px_40px_rgba(0,0,0,0.5)]">
+      <div className="flex items-center justify-around px-2 py-2.5">
         {navItems.map((item) => {
           const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
           const isDating = item.href === '/dating';
@@ -54,14 +32,17 @@ export default function MobileNav() {
               href={item.href}
               prefetch={true}
               replace={true}
-              className={`flex flex-col items-center gap-1 p-2 rounded-xl transition-all duration-300 relative ${
+              onClick={() => {
+                if (!isActive) void triggerHaptic('light');
+              }}
+              className={`flex flex-col items-center gap-1 p-2 rounded-xl transition-transform duration-150 active:scale-95 relative ${
                 isActive 
                   ? (isDating ? "text-rose-500 font-bold" : "text-brand font-bold") 
                   : "text-slate-400 hover:text-white"
               }`}
             >
               {isActive && (
-                <span className={`absolute -top-3 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${
+                <span className={`absolute -top-2.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full ${
                   isDating ? "bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,1)]" : "bg-brand shadow-[0_0_10px_rgba(56,189,248,1)]"
                 }`} />
               )}

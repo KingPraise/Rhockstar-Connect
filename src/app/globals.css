@@ -32,7 +32,21 @@
     color: var(--text-main);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
     overflow-x: hidden;
+  }
+
+  /* Native app feel: disable text selection / long-press callouts on UI chrome */
+  button, a, nav, header, [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  input, textarea, [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   /* Global Keyboard Accessibility Focus Ring */
@@ -55,10 +69,12 @@
     transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
   }
   
-  .neo-card:hover {
-    transform: translateY(-3px);
-    box-shadow: 12px 12px 25px rgba(0, 0, 0, 0.85), -8px -8px 20px rgba(255, 255, 255, 0.05);
-    border-color: rgba(56, 189, 248, 0.3);
+  @media (hover: hover) and (pointer: fine) {
+    .neo-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 12px 12px 25px rgba(0, 0, 0, 0.85), -8px -8px 20px rgba(255, 255, 255, 0.05);
+      border-color: rgba(56, 189, 248, 0.3);
+    }
   }
 
   /* Neomorphic Inputs */
@@ -102,9 +118,11 @@
     width: 100%;
   }
 
-  .neo-button-primary:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 12px 30px rgba(56, 189, 248, 0.4), var(--neo-shadow);
+  @media (hover: hover) and (pointer: fine) {
+    .neo-button-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 30px rgba(56, 189, 248, 0.4), var(--neo-shadow);
+    }
   }
 
   .neo-button-primary:active {
@@ -125,10 +143,12 @@
     cursor: pointer;
   }
   
-  .neo-button-secondary:hover {
-    background: rgba(255, 255, 255, 0.08);
-    box-shadow: var(--neo-shadow);
-    transform: translateY(-2px);
+  @media (hover: hover) and (pointer: fine) {
+    .neo-button-secondary:hover {
+      background: rgba(255, 255, 255, 0.08);
+      box-shadow: var(--neo-shadow);
+      transform: translateY(-2px);
+    }
   }
 
   .neo-button-secondary:active {
@@ -198,6 +218,15 @@
   display: none !important;
   width: 0 !important;
   height: 0 !important;
+}
+
+/* Safe-area padding utilities for mobile notches & gesture bars */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 /* Enable high-performance native momentum scrolling */
