@@ -27,7 +27,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (profile) {
-      router.push("/feed");
+      router.replace("/feed");
       return;
     }
 
@@ -63,7 +63,7 @@ export default function LoginPage() {
       setError(error);
       setLoading(false);
     } else if (user) {
-      window.location.href = "/feed";
+      window.location.replace("/feed");
     }
   };
 

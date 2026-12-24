@@ -138,6 +138,27 @@ export async function POST(req: Request) {
         body: sanitizedBody,
         ...(icon && typeof icon === 'string' && icon.startsWith('http') && { image: icon })
       },
+      data: {
+        url: safeUrl,
+        link: safeUrl
+      },
+      android: {
+        priority: 'high' as const,
+        notification: {
+          channelId: 'rhockstar_alerts',
+          sound: 'default',
+          defaultVibrateTimings: false,
+          vibrateTimingsMillis: [0, 220, 100, 220]
+        }
+      },
+      apns: {
+        payload: {
+          aps: {
+            sound: 'default',
+            badge: 1
+          }
+        }
+      },
       webpush: {
         fcmOptions: {
           link: safeUrl

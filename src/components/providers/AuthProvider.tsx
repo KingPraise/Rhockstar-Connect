@@ -144,8 +144,19 @@ export default function AuthProvider({
                     // Ignore storage quota/privacy errors.
                   }
                 } else {
+                  /*
+                   * With includeMetadataChanges: true, Firestore fires an initial
+                   * cached snapshot where exists() === false whenever IndexedDB has
+                   * no cached document yet (e.g. slow 4G reconnect or fresh WebView).
+                   * Never wipe the hydrated profile or finish loading on a cache miss —
+                   * wait for the authoritative server response.
+                   */
+                  if (docSnap.metadata.fromCache) {
+                    return;
+                  }
+
                   console.warn(
-                    "User profile document not found!"
+                    "User profile document not found on server!"
                   );
 
                   setProfile(

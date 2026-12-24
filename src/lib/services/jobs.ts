@@ -1,5 +1,5 @@
 import { db } from "../firebase";
-import { collection, doc, getDoc, getDocs, setDoc, updateDoc, serverTimestamp, query, orderBy, limit, where, increment } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, query, orderBy, limit, where, increment } from "firebase/firestore";
 export interface JobListing {
   id: string;
   title: string;
@@ -12,6 +12,7 @@ export interface JobListing {
   postedAt: any;
   logo: string;
   applicantsCount?: number;
+  status?: 'open' | 'filled';
 }
 
 // Keep mock jobs as a fallback/seed
@@ -324,6 +325,24 @@ export const updateApplicationStatus = async (applicationId: string, status: Job
   }
 };
 
+
+export const updateJobStatus = async (jobId: string, status: 'open' | 'filled') => {
+  try {
+    await updateDoc(doc(db, "jobs", jobId), { status });
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+};
+
+export const deleteJob = async (jobId: string) => {
+  try {
+    await deleteDoc(doc(db, "jobs", jobId));
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error.message };
+  }
+};
 
 export const getEmployerApplications = async (employerId: string): Promise<{ success: boolean; applications?: JobApplication[]; error?: string }> => {
   try {

@@ -20,12 +20,15 @@ const config: CapacitorConfig = {
   plugins: {
     SplashScreen: {
       launchShowDuration: 1500,
-      backgroundColor: '#000b29',
+      backgroundColor: '#0f172a',
+      androidScaleType: 'CENTER_CROP',
       showSpinner: false,
+      splashFullScreen: false,
+      splashImmersive: false,
     },
     StatusBar: {
       style: 'DARK',
-      backgroundColor: '#000b29',
+      backgroundColor: '#0f172a',
     },
     PushNotifications: {
       presentationOptions: ['badge', 'sound', 'alert'],

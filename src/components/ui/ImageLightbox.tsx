@@ -2,14 +2,16 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useLightboxStore } from "@/store/useLightboxStore";
-import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
+import { X, ZoomIn, ZoomOut, RotateCcw, Download, Loader2 } from "lucide-react";
 import { motion, AnimatePresence, useMotionValue, useTransform } from "framer-motion";
+import toast from "react-hot-toast";
 
 export default function ImageLightbox() {
   const { isOpen, images, currentIndex, closeLightbox, nextImage, prevImage } = useLightboxStore();
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isGesturing, setIsGesturing] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -26,6 +28,7 @@ export default function ImageLightbox() {
     startPan: { x: number; y: number };
     startFocus: { x: number; y: number };
     lastTouch: { x: number; y: number };
+    swipeStart: { x: number; y: number } | null;
     lastTapTime: number;
   }>({
     isPinching: false,
@@ -35,6 +38,7 @@ export default function ImageLightbox() {
     startPan: { x: 0, y: 0 },
     startFocus: { x: 0, y: 0 },
     lastTouch: { x: 0, y: 0 },
+    swipeStart: null,
     lastTapTime: 0,
   });
 
@@ -65,6 +69,41 @@ export default function ImageLightbox() {
 
   const handleResetZoom = () => {
     resetTransform();
+  };
+
+  const handleDownloadImage = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const imageUrl = images[currentIndex];
+    if (!imageUrl || isDownloading) return;
+    setIsDownloading(true);
+    try {
+      const response = await fetch(imageUrl, { mode: "cors" });
+      if (!response.ok) throw new Error("Fetch failed");
+      const blob = await response.blob();
+      const ext = blob.type.split("/")[1]?.split("+")[0] || "jpg";
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `rhockstar-photo-${Date.now()}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      toast.success("Image saved!");
+    } catch {
+      // Fallback: open direct URL if CORS prevents blob download
+      const link = document.createElement("a");
+      link.href = imageUrl;
+      link.download = `rhockstar-photo-${Date.now()}.jpg`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      toast.success("Opening image to save...");
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
   // Keyboard navigation
@@ -109,17 +148,21 @@ export default function ImageLightbox() {
 
       gestureRef.current.isPinching = true;
       gestureRef.current.isPanning = false;
+      gestureRef.current.swipeStart = null;
       gestureRef.current.startDist = dist;
       gestureRef.current.startScale = scale;
       gestureRef.current.startPan = { ...pan };
       gestureRef.current.startFocus = { x: focusX, y: focusY };
       setIsGesturing(true);
     } else if (touches.length === 1) {
-      // 1 finger = Potential pan if zoomed, or tap detection
+      // 1 finger = Potential pan if zoomed, or horizontal swipe when 1x
       gestureRef.current.lastTouch = {
         x: touches[0].clientX,
         y: touches[0].clientY,
       };
+      gestureRef.current.swipeStart = scale <= 1.05
+        ? { x: touches[0].clientX, y: touches[0].clientY }
+        : null;
 
       if (scale > 1.05) {
         gestureRef.current.isPanning = true;
@@ -190,6 +233,25 @@ export default function ImageLightbox() {
     const remainingTouches = e.touches.length;
 
     if (remainingTouches === 0) {
+      // Horizontal swipe navigation between gallery photos at 1x zoom
+      if (
+        !gestureRef.current.isPinching &&
+        !gestureRef.current.isPanning &&
+        scale <= 1.05 &&
+        images.length > 1 &&
+        gestureRef.current.swipeStart &&
+        e.changedTouches.length > 0
+      ) {
+        const endX = e.changedTouches[0].clientX;
+        const endY = e.changedTouches[0].clientY;
+        const dx = endX - gestureRef.current.swipeStart.x;
+        const dy = endY - gestureRef.current.swipeStart.y;
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          if (dx < 0) nextImage();
+          else prevImage();
+        }
+      }
+      gestureRef.current.swipeStart = null;
       setIsGesturing(false);
       gestureRef.current.isPinching = false;
       gestureRef.current.isPanning = false;
@@ -346,6 +408,20 @@ export default function ImageLightbox() {
               </button>
             )}
 
+            <button
+              onClick={handleDownloadImage}
+              disabled={isDownloading}
+              className="p-1.5 text-white/80 hover:text-emerald-400 transition-colors rounded-full hover:bg-white/10 active:scale-95 disabled:opacity-50"
+              title="Download Image"
+              aria-label="Download Image"
+            >
+              {isDownloading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+              ) : (
+                <Download className="w-5 h-5 text-emerald-400" />
+              )}
+            </button>
+
             <div className="w-px h-4 bg-white/20 my-auto" />
 
             <button
@@ -416,31 +492,18 @@ export default function ImageLightbox() {
           </motion.div>
         </div>
 
-        {/* Navigation Arrows for multi-image galleries */}
+        {/* Swipe indicator dots for multi-image galleries (arrows removed for native swipe feel) */}
         {images.length > 1 && scale === 1 && (
-          <>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                prevImage();
-              }}
-              className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 p-2.5 sm:p-3 text-white/80 hover:text-white hover:bg-white/10 rounded-full backdrop-blur-md transition-all z-[120] bg-slate-900/50 border border-white/10 active:scale-95 shadow-xl"
-              title="Previous Image (Left Arrow)"
-            >
-              <ChevronLeft className="w-6 h-6 sm:w-8 sm:h-8" />
-            </button>
-
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                nextImage();
-              }}
-              className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 p-2.5 sm:p-3 text-white/80 hover:text-white hover:bg-white/10 rounded-full backdrop-blur-md transition-all z-[120] bg-slate-900/50 border border-white/10 active:scale-95 shadow-xl"
-              title="Next Image (Right Arrow)"
-            >
-              <ChevronRight className="w-6 h-6 sm:w-8 sm:h-8" />
-            </button>
-          </>
+          <div className="absolute bottom-6 inset-x-0 flex items-center justify-center gap-2 z-[120] pointer-events-none">
+            {images.map((_, idx) => (
+              <span
+                key={idx}
+                className={`h-2 rounded-full transition-all ${
+                  idx === currentIndex ? "w-6 bg-white shadow-md" : "w-2 bg-white/40"
+                }`}
+              />
+            ))}
+          </div>
         )}
       </div>
     </AnimatePresence>

@@ -33,7 +33,7 @@ export default function DashboardLayout({
       {/* Main Content Area (Independently Scrollable with Native Momentum) */}
       <main 
         id="main-scroll-container" 
-        className="flex-1 h-full overflow-y-auto w-full p-0 pt-16 md:p-8 md:pt-8 pb-24 md:pb-8 relative z-10 custom-scrollbar"
+        className="flex-1 h-full overflow-y-auto w-full p-0 pt-16 md:p-8 md:pt-8 pb-24 md:pb-8 relative custom-scrollbar"
       >
         <ProtectedRoute>
           <SubscriptionBanner />

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { isNativeMobile } from "@/lib/mobile/capacitorBridge";
+import { useLightboxStore } from "@/store/useLightboxStore";
 
 export default function NativeBridgeProvider() {
   const router = useRouter();
@@ -22,7 +23,7 @@ export default function NativeBridgeProvider() {
         ]);
 
         await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-        await StatusBar.setBackgroundColor({ color: "#000b29" }).catch(() => {});
+        await StatusBar.setBackgroundColor({ color: "#0f172a" }).catch(() => {});
         await SplashScreen.hide().catch(() => {});
 
         const urlHandle = await App.addListener("appUrlOpen", (event) => {
@@ -42,10 +43,35 @@ export default function NativeBridgeProvider() {
         };
 
         const backHandle = await App.addListener("backButton", ({ canGoBack }) => {
+          // 1. Close fullscreen image lightbox first if open
+          const lightbox = useLightboxStore.getState();
+          if (lightbox.isOpen) {
+            lightbox.closeLightbox();
+            return;
+          }
+
+          // 2. Give open modals/drawers first chance to close without navigating
+          const modalBackEvent = new CustomEvent("rhockstar:back", { cancelable: true });
+          const notCanceled = window.dispatchEvent(modalBackEvent);
+          if (!notCanceled) {
+            return;
+          }
+
+          const pathname = window.location.pathname;
+
+          // 3. On home feed (or auth entry pages), minimize the app instead of popping back to /login
+          if (pathname === "/feed" || pathname === "/" || pathname === "/login" || pathname === "/register") {
+            void App.minimizeApp().catch(() => {
+              void App.exitApp();
+            });
+            return;
+          }
+
+          // 4. Navigate back through in-app history, or return to /feed from root tabs
           if (canGoBack && window.history.length > 1) {
             window.history.back();
           } else {
-            void App.exitApp();
+            router.replace("/feed");
           }
         });
         removeBackListener = () => {

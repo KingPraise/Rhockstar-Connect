@@ -14,7 +14,13 @@ import { logoutUser } from "@/lib/auth";
 import { 
   isNotificationSoundEnabled, 
   setNotificationSoundEnabled, 
-  playNotificationChime 
+  playNotificationChime,
+  getNotificationTone,
+  setNotificationTone,
+  isNotificationVibrationEnabled,
+  setNotificationVibrationEnabled,
+  NOTIFICATION_TONES,
+  type NotificationToneId
 } from "@/lib/audioNotifications";
 
 import LogoutConfirmModal from "@/components/auth/LogoutConfirmModal";
@@ -90,11 +96,15 @@ const handlePasswordChange = async () => {
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [selectedTone, setSelectedTone] = useState<NotificationToneId>("crystal");
+  const [vibrationEnabled, setVibrationEnabled] = useState(true);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
     setSoundEnabled(isNotificationSoundEnabled());
+    setSelectedTone(getNotificationTone());
+    setVibrationEnabled(isNotificationVibrationEnabled());
   }, []);
 
   const handleDeleteAccount = async () => {
@@ -729,6 +739,53 @@ const handlePasswordChange = async () => {
                           setNotificationSoundEnabled(next);
                           if (next) playNotificationChime(true);
                           toast.success(next ? "Notification sound enabled!" : "Notification sound muted.");
+                        }}
+                      />
+                      <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand"></div>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Notification Tone & Vibration Controls */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 bg-slate-800/50 border border-white/5 rounded-2xl space-y-2">
+                    <label className="block text-sm font-bold text-white">Notification Tone</label>
+                    <p className="text-xs text-slate-400">Choose a louder, clearer alert chime.</p>
+                    <select
+                      value={selectedTone}
+                      onChange={(e) => {
+                        const tone = e.target.value as NotificationToneId;
+                        setSelectedTone(tone);
+                        setNotificationTone(tone);
+                        playNotificationChime(true, tone);
+                        toast.success("Notification tone updated!");
+                      }}
+                      className="w-full mt-1 bg-slate-900 border border-white/10 text-white text-sm rounded-xl p-2.5 focus:border-brand focus:outline-none"
+                    >
+                      {NOTIFICATION_TONES.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label} — {t.description}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center justify-between p-4 bg-slate-800/50 border border-white/5 rounded-2xl">
+                    <div className="pr-3">
+                      <h4 className="font-bold text-white text-sm">Vibration with Alerts</h4>
+                      <p className="text-xs text-slate-400 mt-0.5">Vibrate your phone alongside notification sounds.</p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        className="sr-only peer"
+                        checked={vibrationEnabled}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setVibrationEnabled(next);
+                          setNotificationVibrationEnabled(next);
+                          if (next) playNotificationChime(true);
+                          toast.success(next ? "Vibration enabled!" : "Vibration disabled.");
                         }}
                       />
                       <div className="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand"></div>

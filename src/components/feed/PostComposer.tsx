@@ -25,6 +25,7 @@ import toast from "react-hot-toast";
 
 const MAX_POST_CHARS = 60000;
 const MAX_POST_IMAGES = 4;
+const POST_DRAFT_KEY = "rhockstar_post_draft";
 
 interface ImageAttachment {
   file: File;
@@ -35,7 +36,14 @@ export default function PostComposer() {
   const { profile, isLoading } = useAuthStore();
 
   const [isComposerOpen, setIsComposerOpen] = useState(false);
-  const [content, setContent] = useState("");
+  const [content, setContent] = useState(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return localStorage.getItem(POST_DRAFT_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
   const [imageAttachments, setImageAttachments] = useState<ImageAttachment[]>([]);
   const [mediaFile, setMediaFile] = useState<File | null>(null);
 
@@ -75,6 +83,35 @@ export default function PostComposer() {
       return () => clearTimeout(timer);
     }
   }, [isComposerOpen]);
+
+  // Persist draft content so switching to Android gallery never loses unsent text
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      if (content) {
+        localStorage.setItem(POST_DRAFT_KEY, content);
+      } else {
+        localStorage.removeItem(POST_DRAFT_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [content]);
+
+  // Close composer cleanly on Android hardware back button
+  useEffect(() => {
+    const onNativeBack = (e: Event) => {
+      if (editingImage) {
+        e.preventDefault();
+        setEditingImage(null);
+      } else if (isComposerOpen && !isPosting) {
+        e.preventDefault();
+        setIsComposerOpen(false);
+      }
+    };
+    window.addEventListener("rhockstar:back", onNativeBack);
+    return () => window.removeEventListener("rhockstar:back", onNativeBack);
+  }, [isComposerOpen, isPosting, editingImage]);
 
   // Support QuickCreate deep-links (?action=photo | ?action=poll | ?action=post)
   useEffect(() => {
@@ -329,14 +366,63 @@ export default function PostComposer() {
       return;
     }
 
-    try {
-      const filesToUpload = imageAttachments.map((item) => item.file);
-      const res = await createPost(
+    const draftContent = content;
+    const filesToUpload = imageAttachments.map((item) => item.file);
+    const singleMediaFile = mediaFile;
+
+    // Background media publishing: close composer immediately & notify when live
+    if (hasAnyMedia) {
+      setContent("");
+      setMentionQuery(null);
+      setMentionStart(null);
+      setMentionEnd(null);
+      releaseAllImagePreviews(imageAttachments);
+      setImageAttachments([]);
+      removeSingleMedia();
+      setShowPollBuilder(false);
+      setPollQuestion("");
+      setPollOptions(["", ""]);
+      setIsComposerOpen(false);
+      setIsPosting(false);
+      try {
+        localStorage.removeItem(POST_DRAFT_KEY);
+      } catch {}
+
+      const loadingToastId = toast.loading(
+        singleMediaFile?.type?.startsWith("video/")
+          ? "Uploading video & publishing post in background..."
+          : "Publishing your post in background..."
+      );
+
+      void createPost(
         profile,
-        content,
-        mediaFile,
+        draftContent,
+        singleMediaFile,
         pollData,
         filesToUpload.length > 0 ? filesToUpload : undefined
+      )
+        .then((res) => {
+          if (res.success) {
+            toast.success("Your post is now live! 🎉", { id: loadingToastId });
+          } else {
+            if (draftContent) setContent(draftContent);
+            toast.error(res.error || "Failed to publish post.", { id: loadingToastId });
+          }
+        })
+        .catch(() => {
+          if (draftContent) setContent(draftContent);
+          toast.error("Failed to publish post. Your text draft was restored.", { id: loadingToastId });
+        });
+      return;
+    }
+
+    try {
+      const res = await createPost(
+        profile,
+        draftContent,
+        singleMediaFile,
+        pollData,
+        undefined
       );
 
       setIsPosting(false);
@@ -346,9 +432,9 @@ export default function PostComposer() {
         setMentionQuery(null);
         setMentionStart(null);
         setMentionEnd(null);
-        releaseAllImagePreviews(imageAttachments);
-        setImageAttachments([]);
-        removeSingleMedia();
+        try {
+          localStorage.removeItem(POST_DRAFT_KEY);
+        } catch {}
 
         setShowPollBuilder(false);
         setPollQuestion("");

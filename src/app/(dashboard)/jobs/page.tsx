@@ -348,8 +348,15 @@ function JobsContent() {
                             </div>
                             
                             <div className="flex flex-col gap-1.5 items-end shrink-0">
-                              <div className="px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-300">
-                                {job.type}
+                              <div className="flex items-center gap-1.5">
+                                {job.status === 'filled' && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-400">
+                                    Filled
+                                  </span>
+                                )}
+                                <div className="px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-300">
+                                  {job.type}
+                                </div>
                               </div>
                               {(() => {
                                 const matchScore = calculateJobMatchScore(job, profile?.skills);
@@ -382,7 +389,11 @@ function JobsContent() {
                           </p>
 
                           <div className="mt-auto pt-3 border-t border-white/5 flex gap-2.5">
-                            {appliedJobIds.has(job.id) ? (
+                            {job.status === 'filled' ? (
+                              <button disabled className="flex-1 py-2 rounded-xl bg-slate-800/80 text-slate-400 font-bold text-xs flex items-center justify-center gap-1.5 border border-white/10 cursor-not-allowed">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Position Filled
+                              </button>
+                            ) : appliedJobIds.has(job.id) ? (
                               <button disabled className="flex-1 py-2 rounded-xl bg-emerald-500/10 text-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 border border-emerald-500/30">
                                 <CheckCircle2 className="w-4 h-4" /> Applied
                               </button>

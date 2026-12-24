@@ -66,6 +66,8 @@ export default function DatingProfileSetup() {
   const [interests, setInterests] = useState("");
   const [goal, setGoal] = useState(GOALS[0]);
   const [prompts, setPrompts] = useState<Array<{ prompt: string; answer: string }>>([]);
+  const [stateOfResidence, setStateOfResidence] = useState("");
+  const [cityOfResidence, setCityOfResidence] = useState("");
   
   const [existingPhotos, setExistingPhotos] = useState<string[]>([]);
   const [newPhotos, setNewPhotos] = useState<File[]>([]);
@@ -89,6 +91,17 @@ export default function DatingProfileSetup() {
       setPrompts(profile.datingPrompts || []);
       setExistingPhotos(profile.datingPhotos || []);
       setExistingVoiceIntro(profile.datingIcebreaker?.audioUrl || profile.datingVoiceIntro || null);
+      if (typeof profile.location === "object" && profile.location !== null) {
+        setStateOfResidence(profile.location.state || "");
+        setCityOfResidence(profile.location.city || "");
+      } else if (typeof profile.location === "string" && profile.location.trim()) {
+        const parts = profile.location.split(",").map((s) => s.trim());
+        setCityOfResidence(parts[0] || "");
+        setStateOfResidence(parts[1] || "");
+      } else {
+        setStateOfResidence("");
+        setCityOfResidence("");
+      }
       if (profile.datingIcebreaker?.prompt) {
         setVibePrompt(profile.datingIcebreaker.prompt);
       }
@@ -191,6 +204,11 @@ export default function DatingProfileSetup() {
   };
 
   const handleSave = async () => {
+    if (!stateOfResidence.trim() || !cityOfResidence.trim()) {
+      toast.error("Please enter both your State and City of residence before saving your dating profile.");
+      return;
+    }
+
     if (datingActive && existingPhotos.length === 0 && newPhotos.length === 0 && !profile.avatar) {
       toast.error("You must have at least one photo (Profile Avatar or Dating Photo) to activate your dating profile.");
       return;
@@ -220,6 +238,11 @@ export default function DatingProfileSetup() {
         datingGoals: goal,
         datingPrompts: prompts.filter(p => p.answer.trim() !== ''),
         datingPhotos: allPhotos,
+        location: {
+          city: cityOfResidence.trim(),
+          state: stateOfResidence.trim(),
+          country: (typeof profile.location === "object" && profile.location?.country) || 'Nigeria',
+        },
         ...(finalVoiceIntro && {
           datingVoiceIntro: finalVoiceIntro,
           datingIcebreaker: {
@@ -485,6 +508,34 @@ export default function DatingProfileSetup() {
           <div className="neo-card p-6 bg-slate-900/40 backdrop-blur-md border-white/5 shadow-2xl">
             <h2 className="text-xl font-bold text-white mb-4">Interests & Goals</h2>
             
+            <div className="flex flex-col gap-1 mb-6">
+              <label className="text-sm font-medium text-secondary ml-1">
+                State of Residence <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="text"
+                value={stateOfResidence}
+                onChange={(e) => setStateOfResidence(e.target.value)}
+                placeholder="e.g. Lagos, Abuja FCT, Rivers"
+                className="neo-input"
+                required
+              />
+            </div>
+
+            <div className="flex flex-col gap-1 mb-6">
+              <label className="text-sm font-medium text-secondary ml-1">
+                City of Residence <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="text"
+                value={cityOfResidence}
+                onChange={(e) => setCityOfResidence(e.target.value)}
+                placeholder="e.g. Ikeja, Lekki, Wuse II"
+                className="neo-input"
+                required
+              />
+            </div>
+
             <div className="flex flex-col gap-1 mb-6">
               <label className="text-sm font-medium text-secondary ml-1">Relationship Goals</label>
               <div className="relative">

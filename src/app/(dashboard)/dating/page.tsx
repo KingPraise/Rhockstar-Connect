@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react";
+import { useEffect, useState, useRef, Suspense } from "react";
+import { createPortal } from "react-dom";
 import { useAuthStore } from "@/store/useAuthStore";
 import { getAllUsers, UserBasic } from "@/lib/services/users";
 import { 
@@ -65,6 +66,7 @@ function DatingContent() {
   const [matchModal, setMatchModal] = useState<UserBasic | null>(null);
   const [inspectingProspect, setInspectingProspect] = useState<UserBasic | null>(null);
   const [inspectingPhotoIndex, setInspectingPhotoIndex] = useState(0);
+  const inspectingTouchStartX = useRef<number | null>(null);
   const [sharedCircles, setSharedCircles] = useState<Array<{ id: string; name: string; category: string }>>([]);
   const [premiumLockOpen, setPremiumLockOpen] = useState(false);
   const [lockDetails, setLockDetails] = useState<{ title: string; desc: string }>({
@@ -73,6 +75,23 @@ function DatingContent() {
   });
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<UserBasic | null>(null);
+
+  useEffect(() => {
+    const onNativeBack = (e: Event) => {
+      if (reportTarget) {
+        e.preventDefault();
+        setReportTarget(null);
+      } else if (inspectingProspect) {
+        e.preventDefault();
+        setInspectingProspect(null);
+      } else if (matchModal) {
+        e.preventDefault();
+        setMatchModal(null);
+      }
+    };
+    window.addEventListener("rhockstar:back", onNativeBack);
+    return () => window.removeEventListener("rhockstar:back", onNativeBack);
+  }, [reportTarget, inspectingProspect, matchModal]);
   const [datingSafetyAccepted, setDatingSafetyAccepted] = useState<boolean>(true);
 
   useEffect(() => {
@@ -435,6 +454,30 @@ function DatingContent() {
           </button>
         </div>
       </div>
+
+      {/* Compulsory State & City Banner for Relationship Profiles */}
+      {profile?.datingActive &&
+        (typeof profile.location !== "object" ||
+          !profile.location?.state?.trim() ||
+          !profile.location?.city?.trim()) && (
+        <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <MapPin className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-bold text-white">State & City of residence required</p>
+              <p className="text-xs text-slate-300">
+                Please add your state and city in your Dating Profile so nearby members can discover you accurately.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/dating/profile"
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shrink-0 text-center transition-colors"
+          >
+            Update Location
+          </Link>
+        </div>
+      )}
 
       {/* TOP NAVIGATION TABS (Tinder / Hinge style) */}
       <div className="flex items-center gap-2 border-b border-white/10 mb-6 pb-2 overflow-x-auto no-scrollbar">
@@ -1078,9 +1121,15 @@ function DatingContent() {
       })()}
 
       {/* ================= DATING PROFILE DETAIL MODAL (Responsive Desktop & Mobile Inspector) ================= */}
-      {inspectingProspect && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="w-full max-w-lg md:max-w-4xl lg:max-w-5xl bg-slate-900 border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[94vh] md:h-[88vh] max-h-[860px] relative animate-in zoom-in-95 duration-200">
+      {inspectingProspect && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+          onClick={() => setInspectingProspect(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg md:max-w-4xl lg:max-w-5xl bg-slate-900 border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col h-[92dvh] md:h-[88vh] max-h-[860px] relative animate-in zoom-in-95 duration-200"
+          >
             
             {/* Modal Top Header Bar */}
             <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-white/5 bg-slate-900/95 sticky top-0 z-20 shrink-0">
@@ -1112,13 +1161,31 @@ function DatingContent() {
               {/* Left Column: Photos & Quick Actions (md:col-span-5 lg:col-span-5) */}
               <div className="md:col-span-5 lg:col-span-5 bg-slate-950/70 p-4 sm:p-5 flex flex-col justify-between border-b md:border-b-0 md:border-r border-white/5 overflow-y-auto no-scrollbar">
                 <div className="space-y-3">
-                  {/* Photo Viewer with Arrows */}
-                  <div className="relative w-full aspect-[4/5] sm:aspect-[3/4] md:aspect-[4/5] rounded-3xl overflow-hidden bg-slate-800 shadow-2xl group">
+                  {/* Swipeable Photo Viewer (No Arrows) */}
+                  <div
+                    className="relative w-full aspect-[4/5] sm:aspect-[3/4] md:aspect-[4/5] rounded-3xl overflow-hidden bg-slate-800 shadow-2xl group touch-pan-y"
+                    onTouchStart={(e) => {
+                      inspectingTouchStartX.current = e.touches[0]?.clientX ?? null;
+                    }}
+                    onTouchEnd={(e) => {
+                      const startX = inspectingTouchStartX.current;
+                      inspectingTouchStartX.current = null;
+                      const photos = inspectingProspect.datingPhotos || [];
+                      if (startX === null || photos.length <= 1 || e.changedTouches.length === 0) return;
+                      const dx = e.changedTouches[0].clientX - startX;
+                      if (dx < -45) {
+                        setInspectingPhotoIndex((prev) => Math.min(photos.length - 1, prev + 1));
+                      } else if (dx > 45) {
+                        setInspectingPhotoIndex((prev) => Math.max(0, prev - 1));
+                      }
+                    }}
+                  >
                     {inspectingProspect.datingPhotos && inspectingProspect.datingPhotos.length > 0 ? (
                       <img 
                         src={inspectingProspect.datingPhotos[inspectingPhotoIndex] || inspectingProspect.datingPhotos[0]} 
                         alt={inspectingProspect.fullName}
-                        className="w-full h-full object-cover transition-transform duration-300"
+                        className="w-full h-full object-cover transition-transform duration-300 select-none"
+                        draggable={false}
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center bg-slate-800 text-slate-500">
@@ -1142,30 +1209,6 @@ function DatingContent() {
                           />
                         ))}
                       </div>
-                    )}
-
-                    {/* Photo Navigation Arrows */}
-                    {inspectingProspect.datingPhotos && inspectingProspect.datingPhotos.length > 1 && (
-                      <>
-                        {inspectingPhotoIndex > 0 && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setInspectingPhotoIndex(prev => Math.max(0, prev - 1)); }}
-                            className="absolute left-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-all backdrop-blur-sm border border-white/10 shadow-lg"
-                            aria-label="Previous photo"
-                          >
-                            <ChevronLeft className="w-5 h-5" />
-                          </button>
-                        )}
-                        {inspectingPhotoIndex < inspectingProspect.datingPhotos.length - 1 && (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); setInspectingPhotoIndex(prev => Math.min(inspectingProspect.datingPhotos!.length - 1, prev + 1)); }}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-all backdrop-blur-sm border border-white/10 shadow-lg"
-                            aria-label="Next photo"
-                          >
-                            <ChevronRight className="w-5 h-5" />
-                          </button>
-                        )}
-                      </>
                     )}
 
                     {/* Photo Index Counter Badge */}
@@ -1377,7 +1420,8 @@ function DatingContent() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ================= MATCH CELEBRATION MODAL ================= */}

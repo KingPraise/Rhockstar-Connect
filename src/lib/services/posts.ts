@@ -114,8 +114,9 @@ const uploadMediaFile = async (mediaFile: File, userUid: string): Promise<{ url:
       return await uploadMediaToCloudinary(mediaFile, 'posts', isVideo ? 'video' : 'image');
     })();
 
+    const timeoutMs = isVideo ? 180000 : 45000;
     const timeoutPromise = new Promise<string>((_, reject) => 
-      setTimeout(() => reject(new Error("Storage upload timed out")), 15000)
+      setTimeout(() => reject(new Error("Storage upload timed out")), timeoutMs)
     );
 
     const url = await Promise.race([uploadPromise, timeoutPromise]);

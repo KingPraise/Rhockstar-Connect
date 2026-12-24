@@ -2,8 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { useAuthStore } from "@/store/useAuthStore";
-import { getJobs, JobListing, createJob } from "@/lib/services/jobs";
-import { Plus, Briefcase, Users, Activity, Eye, Trash2, Loader2, Crown, Sparkles, Building2, X, MapPin, DollarSign, ChevronDown } from "lucide-react";
+import { getJobs, JobListing, createJob, updateJobStatus, deleteJob } from "@/lib/services/jobs";
+import { Plus, Briefcase, Users, Activity, Eye, Trash2, Loader2, Crown, Sparkles, Building2, X, MapPin, DollarSign, ChevronDown, CheckCircle2, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { toast } from "react-hot-toast";
 import JobImportModal from "@/components/jobs/JobImportModal";
@@ -79,6 +79,30 @@ export default function EmployerDashboardPage() {
       toast.error(res.error || "Failed to post job");
     }
     setSubmitting(false);
+  };
+
+  const handleToggleJobStatus = async (job: JobListing) => {
+    const nextStatus = job.status === "filled" ? "open" : "filled";
+    const res = await updateJobStatus(job.id, nextStatus);
+    if (res.success) {
+      setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, status: nextStatus } : j)));
+      toast.success(nextStatus === "filled" ? "Vacancy marked as Filled!" : "Vacancy reopened for applicants!");
+    } else {
+      toast.error(res.error || "Failed to update job status");
+    }
+  };
+
+  const handleDeleteJob = async (job: JobListing) => {
+    if (typeof window !== "undefined" && !window.confirm(`Delete "${job.title}" permanently?`)) {
+      return;
+    }
+    const res = await deleteJob(job.id);
+    if (res.success) {
+      setJobs((prev) => prev.filter((j) => j.id !== job.id));
+      toast.success("Job post deleted.");
+    } else {
+      toast.error(res.error || "Failed to delete job post");
+    }
   };
 
   const isEmployer = profile?.accountType === 'employer' || profile?.role === 'admin' || (profile as any)?.role === 'employer';
@@ -214,7 +238,18 @@ export default function EmployerDashboardPage() {
             {jobs.map(job => (
               <div key={job.id} className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-800/60 transition-all group">
                 <div>
-                  <h3 className="text-lg font-bold text-white group-hover:text-brand transition-colors mb-1">{job.title}</h3>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <h3 className="text-lg font-bold text-white group-hover:text-brand transition-colors">{job.title}</h3>
+                    {job.status === 'filled' ? (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                        Filled
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-brand/15 text-brand border border-brand/30">
+                        Open
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-3 text-sm text-slate-400">
                     <span>📍 {job.location}</span>
                     <span className="w-1 h-1 bg-slate-600 rounded-full"></span>
@@ -224,14 +259,44 @@ export default function EmployerDashboardPage() {
                   </div>
                 </div>
                 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <Link 
                     href={`/employer/${job.id}`}
-                    className="flex items-center gap-2 px-5 py-2.5 bg-brand/10 border border-brand/30 text-brand rounded-xl font-bold hover:bg-brand hover:text-white transition-all shadow-lg"
+                    className="flex items-center gap-2 px-4 py-2 bg-brand/10 border border-brand/30 text-brand rounded-xl font-bold text-xs hover:bg-brand hover:text-white transition-all shadow-lg"
                   >
                     <Users className="h-4 w-4" />
-                    View Applicants ({job.applicantsCount || 0})
+                    Applicants ({job.applicantsCount || 0})
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleJobStatus(job)}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold text-xs border transition-all ${
+                      job.status === 'filled'
+                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500 hover:text-slate-950'
+                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500 hover:text-slate-950'
+                    }`}
+                  >
+                    {job.status === 'filled' ? (
+                      <>
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Reopen</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Mark Filled</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteJob(job)}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-600 hover:text-white font-bold text-xs transition-all"
+                    title="Delete job listing"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
                 </div>
               </div>
             ))}
