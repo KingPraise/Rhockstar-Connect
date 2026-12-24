@@ -103,7 +103,8 @@ function NetworkContent() {
     ]);
 
     if (usersRes.success && usersRes.users) {
-      setUsers(usersRes.users.filter(u => u.uid !== profile.uid));
+      const blocked = ((profile as any)?.blockedUsers || []) as string[];
+      setUsers(usersRes.users.filter(u => u.uid !== profile.uid && !blocked.includes(u.uid)));
     }
     
     if (connRes.success && connRes.connections) {
@@ -120,7 +121,8 @@ function NetworkContent() {
         getUserConnections(profile.uid)
       ]);
       if (usersRes.success && usersRes.users) {
-        setUsers(usersRes.users.filter(u => u.uid !== profile.uid));
+        const blocked = ((profile as any)?.blockedUsers || []) as string[];
+        setUsers(usersRes.users.filter(u => u.uid !== profile.uid && !blocked.includes(u.uid)));
       }
       if (connRes.success && connRes.connections) {
         setConnections(connRes.connections);

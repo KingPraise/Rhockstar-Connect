@@ -94,12 +94,13 @@ export async function POST(req: Request) {
       let isAuthorized = chatDoc.exists || !connDocA.empty || !connDocB.empty;
 
       if (!isAuthorized) {
-        // Check if mutual dating match exists
-        const [matchDocA, matchDocB] = await Promise.all([
+        // Check if mutual dating match or follow exists
+        const [matchDocA, matchDocB, followDoc] = await Promise.all([
           db.collection('matches').doc(`${decodedToken.uid}_${userId}`).get(),
-          db.collection('matches').doc(`${userId}_${decodedToken.uid}`).get()
+          db.collection('matches').doc(`${userId}_${decodedToken.uid}`).get(),
+          db.collection('follows').doc(`${decodedToken.uid}_${userId}`).get()
         ]);
-        isAuthorized = matchDocA.exists || matchDocB.exists;
+        isAuthorized = matchDocA.exists || matchDocB.exists || followDoc.exists;
       }
 
       if (!isAuthorized && safeUrl.includes('postId=')) {

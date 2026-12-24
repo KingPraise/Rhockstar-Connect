@@ -68,6 +68,15 @@ export const followUser = async (followerId: string, targetUserId: string) => {
       senderAvatar
     });
 
+    const { sendPushNotification } = await import('./pushNotifications');
+    void sendPushNotification({
+      userId: targetUserId,
+      title: "New Follower",
+      body: `${senderName} started following you.`,
+      icon: senderAvatar || undefined,
+      url: `/profile?uid=${followerId}`,
+    });
+
     return { success: true, isFollowing: true };
   } catch (error: unknown) {
     console.error("Error following user:", error);

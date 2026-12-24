@@ -401,9 +401,20 @@ export default function PostComposer() {
         pollData,
         filesToUpload.length > 0 ? filesToUpload : undefined
       )
-        .then((res) => {
+        .then(async (res) => {
           if (res.success) {
             toast.success("Your post is now live! 🎉", { id: loadingToastId });
+            if (res.postId) {
+              const { createNotification } = await import("@/lib/services/notifications");
+              void createNotification({
+                userId: profile.uid,
+                type: "mention",
+                title: "Post Published",
+                message: "Your post and media finished uploading and are now live on the feed.",
+                targetId: res.postId,
+                link: `/feed?postId=${res.postId}#post-${res.postId}`,
+              });
+            }
           } else {
             if (draftContent) setContent(draftContent);
             toast.error(res.error || "Failed to publish post.", { id: loadingToastId });
