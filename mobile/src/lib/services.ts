@@ -1,0 +1,788 @@
+import {
+  addDoc,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db } from './firebase';
+import { dispatchPushNotification, uploadMediaToCloudinary } from './api';
+import { toMillis } from './age';
+import type { UserProfile } from '../store/useAuthStore';
+
+// -------------------- TYPES --------------------
+
+export interface PostComment {
+  id: string;
+  userId: string;
+  userName: string;
+  userHandle?: string;
+  userAvatar?: string;
+  text: string;
+  createdAt: number | unknown;
+}
+
+export interface PollOption {
+  id: string;
+  text: string;
+  votes: string[];
+}
+
+export interface PollData {
+  question: string;
+  options: PollOption[];
+  totalVotes: number;
+}
+
+export interface Post {
+  id: string;
+  userId: string;
+  user: {
+    name: string;
+    handle: string;
+    avatar: string;
+    subscriptionTier?: string;
+  };
+  content: string;
+  imageUrl?: string;
+  images?: string[];
+  videoUrl?: string;
+  poll?: PollData;
+  createdAt: unknown;
+  likes: string[];
+  commentsCount: number;
+  comments?: PostComment[];
+}
+
+export interface JobListing {
+  id: string;
+  title: string;
+  company: string;
+  companyId?: string;
+  location: string;
+  type: 'Full-time' | 'Part-time' | 'Contract' | 'Remote' | 'Internship';
+  salary: string;
+  description: string;
+  postedAt: unknown;
+  logo: string;
+  applicantsCount?: number;
+  status?: 'open' | 'filled';
+}
+
+export interface JobApplication {
+  id: string;
+  jobId: string;
+  jobTitle?: string;
+  company?: string;
+  logo?: string;
+  employerId?: string;
+  applicantId: string;
+  applicantName: string;
+  status: string;
+  appliedAt: unknown;
+}
+
+export interface ChatThread {
+  id: string;
+  participants: string[];
+  lastMessage: string;
+  lastMessageTime: unknown;
+  unreadCount?: Record<string, number>;
+}
+
+export interface ChatMessage {
+  id: string;
+  chatId: string;
+  senderId: string;
+  text: string;
+  type?: 'text' | 'image' | 'audio' | 'document';
+  mediaUrl?: string;
+  createdAt: unknown;
+}
+
+export interface Community {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  image?: string;
+  members?: string[];
+  membersCount?: number;
+  lastMessage?: string;
+  lastMessageTime?: unknown;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  type: 'match' | 'message' | 'connection' | 'job' | 'like' | 'comment' | 'mention' | 'follow' | 'subscription';
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt: unknown;
+  link?: string;
+  targetId?: string;
+  senderId?: string;
+  senderName?: string;
+  senderAvatar?: string;
+}
+
+// -------------------- NOTIFICATIONS --------------------
+
+export async function createNotification(
+  notif: Omit<AppNotification, 'id' | 'read' | 'createdAt'>
+) {
+  try {
+    const clean = Object.fromEntries(
+      Object.entries({ ...notif, read: false, createdAt: serverTimestamp() }).filter(
+        ([, v]) => v !== undefined
+      )
+    );
+    await addDoc(collection(db, 'notifications'), clean);
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function subscribeToNotifications(
+  userId: string,
+  cb: (items: AppNotification[]) => void
+) {
+  const q = query(collection(db, 'notifications'), where('userId', '==', userId));
+  return onSnapshot(q, (snap) => {
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as AppNotification);
+    items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    cb(items);
+  });
+}
+
+export async function markNotificationRead(id: string) {
+  await updateDoc(doc(db, 'notifications', id), { read: true }).catch(() => {});
+}
+
+export async function markAllNotificationsRead(userId: string) {
+  const q = query(
+    collection(db, 'notifications'),
+    where('userId', '==', userId),
+    where('read', '==', false)
+  );
+  const snap = await getDocs(q);
+  await Promise.all(snap.docs.map((d) => updateDoc(d.ref, { read: true }).catch(() => {})));
+}
+
+// -------------------- USERS --------------------
+
+export async function fetchAllUsers(): Promise<UserProfile[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(120)));
+    return snap.docs.map((d) => ({ uid: d.id, ...d.data() }) as UserProfile);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchUserById(uid: string): Promise<UserProfile | null> {
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    return snap.exists() ? ({ uid: snap.id, ...snap.data() } as UserProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateUserProfile(uid: string, updates: Partial<UserProfile>) {
+  try {
+    await updateDoc(doc(db, 'users', uid), updates as Record<string, unknown>);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: (err as Error).message };
+  }
+}
+
+// -------------------- POSTS & FEED --------------------
+
+export function subscribeToFeed(limitCount: number, cb: (posts: Post[]) => void) {
+  const q = query(
+    collection(db, 'posts'),
+    orderBy('createdAt', 'desc'),
+    limit(limitCount)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const posts = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Post);
+      cb(posts);
+    },
+    () => cb([])
+  );
+}
+
+export function subscribeToUserPosts(userId: string, cb: (posts: Post[]) => void) {
+  const q = query(collection(db, 'posts'), where('userId', '==', userId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const posts = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Post);
+      posts.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      cb(posts);
+    },
+    () => cb([])
+  );
+}
+
+export async function fetchPostById(postId: string): Promise<Post | null> {
+  try {
+    const snap = await getDoc(doc(db, 'posts', postId));
+    return snap.exists() ? ({ id: snap.id, ...snap.data() } as Post) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function createNativePost(params: {
+  profile: UserProfile;
+  content: string;
+  imageUris?: string[];
+  videoUri?: string | null;
+  poll?: PollData | null;
+}): Promise<{ success: boolean; postId?: string; error?: string }> {
+  try {
+    let images: string[] = [];
+    let imageUrl: string | null = null;
+    let videoUrl: string | null = null;
+
+    if (params.imageUris && params.imageUris.length > 0) {
+      images = await Promise.all(
+        params.imageUris.slice(0, 4).map((uri) =>
+          uploadMediaToCloudinary(uri, 'posts', 'image')
+        )
+      );
+      imageUrl = images[0] || null;
+    }
+
+    if (params.videoUri) {
+      videoUrl = await uploadMediaToCloudinary(params.videoUri, 'posts', 'video');
+    }
+
+    const postRef = await addDoc(collection(db, 'posts'), {
+      userId: params.profile.uid,
+      user: {
+        name: params.profile.fullName || params.profile.username,
+        handle: params.profile.username || '',
+        avatar: params.profile.avatar || '',
+        subscriptionTier: params.profile.subscriptionTier || 'free',
+      },
+      content: params.content.trim(),
+      ...(imageUrl ? { imageUrl, images } : {}),
+      ...(videoUrl ? { videoUrl } : {}),
+      ...(params.poll ? { poll: params.poll } : {}),
+      createdAt: serverTimestamp(),
+      likes: [],
+      commentsCount: 0,
+      comments: [],
+    });
+
+    void updateDoc(doc(db, 'users', params.profile.uid), {
+      'stats.posts': increment(1),
+    }).catch(() => {});
+
+    return { success: true, postId: postRef.id };
+  } catch (err) {
+    return { success: false, error: (err as Error).message || 'Failed to publish post.' };
+  }
+}
+
+export async function toggleLikePost(post: Post, currentUser: UserProfile) {
+  const alreadyLiked = (post.likes || []).includes(currentUser.uid);
+  const postRef = doc(db, 'posts', post.id);
+  await updateDoc(postRef, {
+    likes: alreadyLiked ? arrayRemove(currentUser.uid) : arrayUnion(currentUser.uid),
+  });
+
+  if (!alreadyLiked && post.userId !== currentUser.uid) {
+    void createNotification({
+      userId: post.userId,
+      type: 'like',
+      title: 'New Like',
+      message: `${currentUser.fullName} liked your post.`,
+      targetId: post.id,
+      link: `/feed?postId=${post.id}#post-${post.id}`,
+      senderId: currentUser.uid,
+      senderName: currentUser.fullName,
+      senderAvatar: currentUser.avatar || '',
+    });
+    void dispatchPushNotification({
+      userId: post.userId,
+      title: 'New Like',
+      body: `${currentUser.fullName} liked your post.`,
+      icon: currentUser.avatar || undefined,
+      url: `/feed?postId=${post.id}#post-${post.id}`,
+    });
+  }
+}
+
+export async function addCommentToPost(post: Post, currentUser: UserProfile, text: string) {
+  const trimmed = text.trim();
+  if (!trimmed) return { success: false };
+  const comment: PostComment = {
+    id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    userId: currentUser.uid,
+    userName: currentUser.fullName || currentUser.username,
+    userHandle: currentUser.username,
+    userAvatar: currentUser.avatar || '',
+    text: trimmed,
+    createdAt: Date.now(),
+  };
+
+  await updateDoc(doc(db, 'posts', post.id), {
+    comments: arrayUnion(comment),
+    commentsCount: increment(1),
+  });
+
+  if (post.userId !== currentUser.uid) {
+    void createNotification({
+      userId: post.userId,
+      type: 'comment',
+      title: 'New Comment',
+      message: `${currentUser.fullName} commented: "${trimmed.slice(0, 60)}"`,
+      targetId: post.id,
+      link: `/feed?postId=${post.id}#post-${post.id}`,
+      senderId: currentUser.uid,
+      senderName: currentUser.fullName,
+      senderAvatar: currentUser.avatar || '',
+    });
+    void dispatchPushNotification({
+      userId: post.userId,
+      title: 'New Comment',
+      body: `${currentUser.fullName}: ${trimmed.slice(0, 80)}`,
+      icon: currentUser.avatar || undefined,
+      url: `/feed?postId=${post.id}#post-${post.id}`,
+    });
+  }
+  return { success: true, comment };
+}
+
+export async function voteOnPoll(postId: string, optionId: string, userId: string) {
+  const ref = doc(db, 'posts', postId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const data = snap.data() as Post;
+  if (!data.poll) return;
+  const updatedOptions = data.poll.options.map((opt) => {
+    const clean = opt.votes.filter((id) => id !== userId);
+    if (opt.id === optionId) clean.push(userId);
+    return { ...opt, votes: clean };
+  });
+  const totalVotes = updatedOptions.reduce((sum, o) => sum + o.votes.length, 0);
+  await updateDoc(ref, {
+    'poll.options': updatedOptions,
+    'poll.totalVotes': totalVotes,
+  });
+}
+
+export async function deletePostById(postId: string) {
+  await deleteDoc(doc(db, 'posts', postId));
+}
+
+// -------------------- JOBS --------------------
+
+export async function fetchJobs(): Promise<JobListing[]> {
+  try {
+    const q = query(collection(db, 'jobs'), orderBy('postedAt', 'desc'), limit(60));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobListing);
+  } catch {
+    const snap = await getDocs(collection(db, 'jobs')).catch(() => null);
+    if (!snap) return [];
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobListing);
+  }
+}
+
+export async function createJobListing(
+  data: Omit<JobListing, 'id' | 'postedAt' | 'applicantsCount' | 'logo' | 'status'>,
+  employerUid: string
+) {
+  const ref = doc(collection(db, 'jobs'));
+  await setDoc(ref, {
+    ...data,
+    id: ref.id,
+    companyId: employerUid,
+    employerId: employerUid,
+    logo: (data.company || 'J').slice(0, 2).toUpperCase(),
+    applicantsCount: 0,
+    status: 'open',
+    postedAt: serverTimestamp(),
+  });
+  return { success: true, id: ref.id };
+}
+
+export async function updateJobStatus(jobId: string, status: 'open' | 'filled') {
+  await updateDoc(doc(db, 'jobs', jobId), { status });
+}
+
+export async function deleteJobListing(jobId: string) {
+  await deleteDoc(doc(db, 'jobs', jobId));
+}
+
+export async function fetchUserApplications(uid: string): Promise<JobApplication[]> {
+  try {
+    const q = query(collection(db, 'job_applications'), where('applicantId', '==', uid));
+    const snap = await getDocs(q);
+    const apps = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobApplication);
+    apps.sort((a, b) => toMillis(b.appliedAt) - toMillis(a.appliedAt));
+    return apps;
+  } catch {
+    return [];
+  }
+}
+
+export async function applyForJobListing(
+  job: JobListing,
+  applicant: UserProfile,
+  coverLetter: string
+) {
+  const ref = doc(collection(db, 'job_applications'));
+  await setDoc(ref, {
+    id: ref.id,
+    jobId: job.id,
+    jobTitle: job.title,
+    company: job.company,
+    logo: job.logo || 'J',
+    employerId: job.companyId || '',
+    applicantId: applicant.uid,
+    applicantName: applicant.fullName || applicant.username,
+    applicantAvatar: applicant.avatar || '',
+    applicantTitle: applicant.headline || '',
+    coverLetter: coverLetter.trim(),
+    status: 'pending',
+    appliedAt: serverTimestamp(),
+  });
+  await updateDoc(doc(db, 'jobs', job.id), { applicantsCount: increment(1) }).catch(() => {});
+  return { success: true };
+}
+
+export function computeJobMatchScore(job: JobListing, skills?: string[]): number {
+  if (!skills || skills.length === 0) return 72;
+  const hay = `${job.title} ${job.description}`.toLowerCase();
+  const hits = skills.filter((s) => s.trim() && hay.includes(s.trim().toLowerCase())).length;
+  return Math.min(98, 65 + hits * 11);
+}
+
+// -------------------- DATING --------------------
+
+export async function fetchDatingProspects(currentUid: string, blockedIds: string[]): Promise<UserProfile[]> {
+  const [users, interSnap] = await Promise.all([
+    fetchAllUsers(),
+    getDocs(query(collection(db, 'dating_interactions'), where('fromUserId', '==', currentUid))).catch(() => null),
+  ]);
+  const swiped = new Set<string>([currentUid, ...blockedIds]);
+  interSnap?.forEach((d) => {
+    const data = d.data();
+    if (data.toUserId) swiped.add(data.toUserId);
+  });
+
+  return users.filter(
+    (u) =>
+      !swiped.has(u.uid) &&
+      u.datingActive === true &&
+      !u.isBanned &&
+      ((u.datingPhotos && u.datingPhotos.length > 0) || Boolean(u.avatar))
+  );
+}
+
+export async function recordDatingSwipe(
+  currentUser: UserProfile,
+  targetUser: UserProfile,
+  action: 'like' | 'pass'
+): Promise<{ isMatch: boolean }> {
+  await addDoc(collection(db, 'dating_interactions'), {
+    fromUserId: currentUser.uid,
+    toUserId: targetUser.uid,
+    action,
+    createdAt: serverTimestamp(),
+  });
+
+  if (action !== 'like') return { isMatch: false };
+
+  const reverseSnap = await getDocs(
+    query(
+      collection(db, 'dating_interactions'),
+      where('fromUserId', '==', targetUser.uid),
+      where('toUserId', '==', currentUser.uid),
+      where('action', '==', 'like')
+    )
+  ).catch(() => null);
+
+  if (reverseSnap && !reverseSnap.empty) {
+    const matchId = [currentUser.uid, targetUser.uid].sort().join('_');
+    await setDoc(doc(db, 'matches', matchId), {
+      user1Id: currentUser.uid,
+      user2Id: targetUser.uid,
+      createdAt: serverTimestamp(),
+    });
+    void getOrCreateChat(currentUser.uid, targetUser.uid);
+    void createNotification({
+      userId: targetUser.uid,
+      type: 'match',
+      title: "It's a Match! 💖",
+      message: `You and ${currentUser.fullName} liked each other!`,
+      link: '/dating?tab=matches',
+      senderId: currentUser.uid,
+      senderName: currentUser.fullName,
+      senderAvatar: currentUser.avatar || '',
+    });
+    void dispatchPushNotification({
+      userId: targetUser.uid,
+      title: "It's a Match! 💖",
+      body: `You and ${currentUser.fullName} matched on Rhockstar Dating!`,
+      url: '/dating?tab=matches',
+    });
+    return { isMatch: true };
+  }
+
+  void createNotification({
+    userId: targetUser.uid,
+    type: 'like',
+    title: 'Someone liked you! ✨',
+    message: `${currentUser.fullName} liked your dating profile.`,
+    link: '/dating?tab=interested',
+    senderId: currentUser.uid,
+    senderName: currentUser.fullName,
+    senderAvatar: currentUser.avatar || '',
+  });
+  return { isMatch: false };
+}
+
+export async function fetchDatingMatches(currentUid: string): Promise<UserProfile[]> {
+  const [snap1, snap2] = await Promise.all([
+    getDocs(query(collection(db, 'matches'), where('user1Id', '==', currentUid))).catch(() => null),
+    getDocs(query(collection(db, 'matches'), where('user2Id', '==', currentUid))).catch(() => null),
+  ]);
+  const partnerIds = new Set<string>();
+  snap1?.forEach((d) => {
+    const data = d.data();
+    if (data.user2Id && data.user2Id !== currentUid) partnerIds.add(data.user2Id);
+  });
+  snap2?.forEach((d) => {
+    const data = d.data();
+    if (data.user1Id && data.user1Id !== currentUid) partnerIds.add(data.user1Id);
+  });
+  const profiles = await Promise.all(Array.from(partnerIds).map((uid) => fetchUserById(uid)));
+  return profiles.filter(Boolean) as UserProfile[];
+}
+
+// -------------------- MESSAGES & COMMUNITIES --------------------
+
+export async function getOrCreateChat(uid1: string, uid2: string): Promise<ChatThread> {
+  const id = [uid1, uid2].sort().join('_');
+  const ref = doc(db, 'chats', id);
+  const snap = await getDoc(ref);
+  if (snap.exists()) {
+    return { id: snap.id, ...snap.data() } as ChatThread;
+  }
+  const chatData = {
+    participants: [uid1, uid2],
+    lastMessage: '',
+    lastMessageTime: serverTimestamp(),
+    unreadCount: { [uid1]: 0, [uid2]: 0 },
+  };
+  await setDoc(ref, chatData);
+  return { id, ...chatData };
+}
+
+export function subscribeToUserChats(uid: string, cb: (chats: ChatThread[]) => void) {
+  const q = query(collection(db, 'chats'), where('participants', 'array-contains', uid));
+  return onSnapshot(q, (snap) => {
+    const chats = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as ChatThread);
+    chats.sort((a, b) => toMillis(b.lastMessageTime) - toMillis(a.lastMessageTime));
+    cb(chats);
+  });
+}
+
+export function subscribeToChatMessages(chatId: string, cb: (msgs: ChatMessage[]) => void) {
+  const q = query(collection(db, `chats/${chatId}/messages`), orderBy('createdAt', 'asc'));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as ChatMessage));
+  });
+}
+
+export async function sendChatMessage(params: {
+  chatId: string;
+  sender: UserProfile;
+  recipientId?: string;
+  text: string;
+  imageUri?: string;
+}) {
+  let mediaUrl: string | undefined;
+  let type: 'text' | 'image' = 'text';
+  if (params.imageUri) {
+    mediaUrl = await uploadMediaToCloudinary(params.imageUri, 'messages', 'image', params.chatId);
+    type = 'image';
+  }
+  const cleanText = params.text.trim();
+  await addDoc(collection(db, `chats/${params.chatId}/messages`), {
+    chatId: params.chatId,
+    senderId: params.sender.uid,
+    text: cleanText,
+    type,
+    ...(mediaUrl ? { mediaUrl } : {}),
+    createdAt: serverTimestamp(),
+    status: 'sent',
+  });
+
+  const preview = type === 'image' ? '📷 Photo' : cleanText.slice(0, 80);
+  await updateDoc(doc(db, 'chats', params.chatId), {
+    lastMessage: preview,
+    lastMessageTime: serverTimestamp(),
+    ...(params.recipientId ? { [`unreadCount.${params.recipientId}`]: increment(1) } : {}),
+  }).catch(() => {});
+
+  if (params.recipientId && params.recipientId !== params.sender.uid) {
+    void createNotification({
+      userId: params.recipientId,
+      type: 'message',
+      title: params.sender.fullName || 'New Message',
+      message: preview,
+      targetId: params.chatId,
+      link: `/messages?chatId=${params.chatId}`,
+      senderId: params.sender.uid,
+      senderName: params.sender.fullName,
+      senderAvatar: params.sender.avatar || '',
+    });
+    void dispatchPushNotification({
+      userId: params.recipientId,
+      title: params.sender.fullName || 'New Message',
+      body: preview,
+      icon: params.sender.avatar || undefined,
+      url: `/messages?chatId=${params.chatId}`,
+    });
+  }
+}
+
+export async function fetchCommunities(): Promise<Community[]> {
+  try {
+    const snap = await getDocs(collection(db, 'communities'));
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Community);
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeToCommunityMessages(communityId: string, cb: (msgs: ChatMessage[]) => void) {
+  const q = query(collection(db, `communities/${communityId}/messages`), orderBy('createdAt', 'asc'));
+  return onSnapshot(q, (snap) => {
+    cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as ChatMessage));
+  });
+}
+
+export async function sendCommunityMessage(
+  communityId: string,
+  sender: UserProfile,
+  text: string
+) {
+  const cleanText = text.trim();
+  if (!cleanText) return;
+  await addDoc(collection(db, `communities/${communityId}/messages`), {
+    communityId,
+    senderId: sender.uid,
+    senderName: sender.fullName || sender.username,
+    senderAvatar: sender.avatar || '',
+    text: cleanText,
+    type: 'text',
+    createdAt: serverTimestamp(),
+  });
+  await updateDoc(doc(db, 'communities', communityId), {
+    lastMessage: `${sender.fullName?.split(' ')[0] || 'Member'}: ${cleanText.slice(0, 60)}`,
+    lastMessageTime: serverTimestamp(),
+  }).catch(() => {});
+}
+
+// -------------------- FOLLOWS & SAFETY --------------------
+
+export async function toggleFollow(follower: UserProfile, targetUid: string, isCurrentlyFollowing: boolean) {
+  const followId = `${follower.uid}_${targetUid}`;
+  const ref = doc(db, 'follows', followId);
+  if (isCurrentlyFollowing) {
+    await deleteDoc(ref);
+    void updateDoc(doc(db, 'users', targetUid), { followersCount: increment(-1) }).catch(() => {});
+    void updateDoc(doc(db, 'users', follower.uid), { followingCount: increment(-1) }).catch(() => {});
+    return false;
+  }
+  await setDoc(ref, {
+    followerId: follower.uid,
+    followingId: targetUid,
+    createdAt: serverTimestamp(),
+  });
+  void updateDoc(doc(db, 'users', targetUid), { followersCount: increment(1) }).catch(() => {});
+  void updateDoc(doc(db, 'users', follower.uid), { followingCount: increment(1) }).catch(() => {});
+  void createNotification({
+    userId: targetUid,
+    type: 'follow',
+    title: 'New Follower',
+    message: `${follower.fullName} started following you.`,
+    link: `/profile?uid=${follower.uid}`,
+    senderId: follower.uid,
+    senderName: follower.fullName,
+    senderAvatar: follower.avatar || '',
+  });
+  void dispatchPushNotification({
+    userId: targetUid,
+    title: 'New Follower',
+    body: `${follower.fullName} started following you.`,
+    icon: follower.avatar || undefined,
+    url: `/profile?uid=${follower.uid}`,
+  });
+  return true;
+}
+
+export async function checkIsFollowing(followerUid: string, targetUid: string): Promise<boolean> {
+  const snap = await getDoc(doc(db, 'follows', `${followerUid}_${targetUid}`)).catch(() => null);
+  return Boolean(snap?.exists());
+}
+
+export async function submitSafetyReport(params: {
+  targetId: string;
+  targetType: 'post' | 'user' | 'message' | 'dating_profile';
+  reporterId: string;
+  reason: string;
+  details?: string;
+}) {
+  const key = `${params.targetType}_${params.targetId}_${params.reporterId}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+  await setDoc(
+    doc(db, 'reports', key),
+    {
+      targetId: params.targetId,
+      targetType: params.targetType,
+      reporterId: params.reporterId,
+      reason: params.reason,
+      ...(params.details?.trim() ? { details: params.details.trim().slice(0, 1000) } : {}),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
+export async function blockUser(currentUid: string, targetUid: string) {
+  await updateDoc(doc(db, 'users', currentUid), {
+    blockedUsers: arrayUnion(targetUid),
+  });
+}
+
+export async function unblockUser(currentUid: string, targetUid: string) {
+  await updateDoc(doc(db, 'users', currentUid), {
+    blockedUsers: arrayRemove(targetUid),
+  });
+}
