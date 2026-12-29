@@ -3,6 +3,7 @@ import {
   Alert,
   Dimensions,
   FlatList,
+  Linking,
   Pressable,
   Share,
   StyleSheet,
@@ -13,11 +14,18 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSequence, withSpring } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+} from 'react-native-reanimated';
 import {
   blockUser,
   deletePostById,
   toggleLikePost,
+  toggleSavePost,
   voteOnPoll,
   type Post,
 } from '../lib/services';
@@ -32,6 +40,7 @@ import { ReportModal } from './ReportModal';
 import { VideoPostPlayer } from './VideoPostPlayer';
 
 const CARD_MEDIA_W = Dimensions.get('window').width - 28;
+const TRUNCATE_CHAR_THRESHOLD = 135;
 
 export function PostCard({
   post,
@@ -46,10 +55,18 @@ export function PostCard({
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [photoIdx, setPhotoIdx] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const isLiked = Boolean(profile?.uid && (post.likes || []).includes(profile.uid));
+  const isSaved = Boolean(profile?.savedPosts?.includes(post.id));
   const isOwner = Boolean(profile?.uid && profile.uid === post.userId);
-  const images = (post.images && post.images.length > 0 ? post.images : post.imageUrl ? [post.imageUrl] : []).filter(Boolean);
+  const images = (
+    post.images && post.images.length > 0 ? post.images : post.imageUrl ? [post.imageUrl] : []
+  ).filter(Boolean);
+
+  const contentText = post.content?.trim() || '';
+  const hasManyLines = contentText.split('\n').length > 3;
+  const shouldTruncate = contentText.length > TRUNCATE_CHAR_THRESHOLD || hasManyLines;
 
   const heartScale = useSharedValue(1);
   const heartAnim = useAnimatedStyle(() => ({
@@ -66,10 +83,21 @@ export function PostCard({
     await toggleLikePost(post, profile).catch(() => {});
   };
 
+  const handleSave = async () => {
+    if (!profile) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const saved = await toggleSavePost(profile.uid, post.id, isSaved).catch(() => isSaved);
+    const current = profile.savedPosts || [];
+    const next = saved
+      ? Array.from(new Set([...current, post.id]))
+      : current.filter((id) => id !== post.id);
+    setProfile({ ...profile, savedPosts: next });
+  };
+
   const handleShare = async () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     await Share.share({
-      message: `${post.user?.name}: ${post.content?.slice(0, 140) || ''}\nhttps://rhockstarconnect.com/feed?postId=${post.id}`,
+      message: `${post.user?.name}: ${contentText.slice(0, 140)}\nhttps://rhockstarconnect.com/feed?postId=${post.id}`,
     }).catch(() => {});
   };
 
@@ -78,6 +106,10 @@ export function PostCard({
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (isOwner) {
       Alert.alert('Post Options', undefined, [
+        {
+          text: isSaved ? 'Remove Bookmark' : 'Save Post',
+          onPress: () => void handleSave(),
+        },
         {
           text: 'Delete Post',
           style: 'destructive',
@@ -98,6 +130,10 @@ export function PostCard({
     }
 
     Alert.alert('Safety & Options', undefined, [
+      {
+        text: isSaved ? 'Remove Bookmark' : 'Save Post',
+        onPress: () => void handleSave(),
+      },
       { text: 'Report Post', onPress: () => setReportOpen(true) },
       {
         text: `Block @${post.user?.handle || 'user'}`,
@@ -133,7 +169,11 @@ export function PostCard({
   const renderContentWithMentions = (text: string) => {
     const parts = text.split(/(@[a-zA-Z0-9_]+)/g);
     return (
-      <Text style={styles.content}>
+      <Text
+        style={styles.content}
+        numberOfLines={!expanded && shouldTruncate ? 3 : undefined}
+        ellipsizeMode="tail"
+      >
         {parts.map((part, idx) => {
           if (/^@[a-zA-Z0-9_]+$/.test(part)) {
             return (
@@ -156,25 +196,25 @@ export function PostCard({
 
   return (
     <Animated.View
-      entering={FadeInDown.delay(Math.min(index, 5) * 45).duration(280)}
+      entering={FadeInDown.delay(Math.min(index, 5) * 40).duration(240)}
       style={styles.card}
     >
-      {/* Header */}
+      {/* Compact Header */}
       <View style={styles.header}>
         <Pressable
           style={styles.author}
           onPress={() => router.push(`/user/${post.userId}`)}
         >
-          <Avatar uri={post.user?.avatar} name={post.user?.name} size={42} />
+          <Avatar uri={post.user?.avatar} name={post.user?.name} size={36} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Text style={styles.name} numberOfLines={1}>
                 {post.user?.name || 'Member'}
               </Text>
               {(tier === 'pro' || tier === 'elite') && (
                 <Ionicons
                   name="checkmark-circle"
-                  size={14}
+                  size={13}
                   color={tier === 'elite' ? colors.amber : colors.cyan}
                 />
               )}
@@ -185,15 +225,41 @@ export function PostCard({
           </View>
         </Pressable>
 
-        <Pressable onPress={handleOptions} style={styles.moreBtn}>
-          <Ionicons name="ellipsis-horizontal" size={19} color={colors.textMuted} />
+        <Pressable onPress={handleOptions} style={styles.moreBtn} hitSlop={8}>
+          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
         </Pressable>
       </View>
 
-      {/* Body text with clickable @mentions */}
-      {Boolean(post.content?.trim()) && (
-        <Pressable onPress={() => router.push(`/post/${post.id}`)}>
-          {renderContentWithMentions(post.content)}
+      {/* Body text truncated to 3 lines with inline See more / See less */}
+      {Boolean(contentText) && (
+        <View style={styles.contentWrap}>
+          <Pressable onPress={() => (shouldTruncate ? setExpanded((e) => !e) : router.push(`/post/${post.id}`))}>
+            {renderContentWithMentions(contentText)}
+          </Pressable>
+          {shouldTruncate && (
+            <Pressable onPress={() => setExpanded((e) => !e)} hitSlop={6}>
+              <Text style={styles.seeMore}>{expanded ? 'See less' : 'See more'}</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {/* Document Attachment */}
+      {Boolean(post.documentUrl) && (
+        <Pressable
+          style={styles.docCard}
+          onPress={() => void Linking.openURL(post.documentUrl!)}
+        >
+          <View style={styles.docIcon}>
+            <Ionicons name="document-text" size={18} color={colors.cyan} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.docName} numberOfLines={1}>
+              {post.documentName || 'Attached Document'}
+            </Text>
+            <Text style={styles.docSub}>Tap to open file</Text>
+          </View>
+          <Ionicons name="open-outline" size={16} color={colors.textMuted} />
         </Pressable>
       )}
 
@@ -230,7 +296,7 @@ export function PostCard({
         </View>
       )}
 
-      {/* Swipeable Multi-Photo Gallery (No Arrow Buttons) */}
+      {/* Swipeable Multi-Photo Gallery */}
       {images.length > 0 && (
         <View style={styles.mediaWrap}>
           {images.length === 1 ? (
@@ -239,7 +305,7 @@ export function PostCard({
                 source={{ uri: images[0] }}
                 style={styles.singleImg}
                 contentFit="cover"
-                transition={200}
+                transition={180}
                 cachePolicy="memory-disk"
               />
             </Pressable>
@@ -259,9 +325,9 @@ export function PostCard({
                   <Pressable onPress={() => setViewerIndex(idx)}>
                     <Image
                       source={{ uri: item }}
-                      style={{ width: CARD_MEDIA_W, height: 270 }}
+                      style={{ width: CARD_MEDIA_W, height: 210 }}
                       contentFit="cover"
-                      transition={200}
+                      transition={180}
                       cachePolicy="memory-disk"
                     />
                   </Pressable>
@@ -277,13 +343,13 @@ export function PostCard({
         </View>
       )}
 
-      {/* Action Bar */}
+      {/* Compact Action Bar */}
       <View style={styles.actions}>
         <Pressable style={styles.actionBtn} onPress={handleLike}>
           <Animated.View style={heartAnim}>
             <Ionicons
               name={isLiked ? 'heart' : 'heart-outline'}
-              size={21}
+              size={19}
               color={isLiked ? colors.rose : colors.textMuted}
             />
           </Animated.View>
@@ -296,13 +362,20 @@ export function PostCard({
           style={styles.actionBtn}
           onPress={() => router.push(`/post/${post.id}`)}
         >
-          <Ionicons name="chatbubble-outline" size={19} color={colors.textMuted} />
+          <Ionicons name="chatbubble-outline" size={17} color={colors.textMuted} />
           <Text style={styles.actionText}>{post.commentsCount || 0}</Text>
         </Pressable>
 
+        <Pressable style={styles.actionBtn} onPress={handleSave}>
+          <Ionicons
+            name={isSaved ? 'bookmark' : 'bookmark-outline'}
+            size={17}
+            color={isSaved ? colors.brandBright : colors.textMuted}
+          />
+        </Pressable>
+
         <Pressable style={styles.actionBtn} onPress={handleShare}>
-          <Ionicons name="share-social-outline" size={19} color={colors.textMuted} />
-          <Text style={styles.actionText}>Share</Text>
+          <Ionicons name="share-social-outline" size={17} color={colors.textMuted} />
         </Pressable>
       </View>
 
@@ -332,93 +405,123 @@ export function PostCard({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.card,
-    borderRadius: 20,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.border,
     overflow: 'hidden',
-    paddingTop: 14,
+    paddingTop: 10,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    marginBottom: 10,
+    paddingHorizontal: 12,
+    marginBottom: 7,
   },
   author: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 9,
     flex: 1,
     minWidth: 0,
   },
   name: {
     color: colors.white,
-    fontSize: 15,
+    fontSize: 13.5,
     fontWeight: '700',
     flexShrink: 1,
   },
   meta: {
     color: colors.textMuted,
-    fontSize: 12,
+    fontSize: 11,
     marginTop: 1,
   },
   moreBtn: {
-    padding: 6,
-    borderRadius: 10,
+    padding: 4,
+    borderRadius: 8,
+  },
+  contentWrap: {
+    paddingHorizontal: 12,
+    marginBottom: 8,
   },
   content: {
     color: colors.textSecondary,
-    fontSize: 14.5,
-    lineHeight: 21,
-    paddingHorizontal: 14,
-    marginBottom: 10,
+    fontSize: 13.5,
+    lineHeight: 19,
   },
+  seeMore: {
+    color: colors.brandBright,
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginTop: 3,
+  },
+  docCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 12,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  docIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    backgroundColor: colors.cyanSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docName: { color: colors.white, fontSize: 13, fontWeight: '700' },
+  docSub: { color: colors.textMuted, fontSize: 11 },
   mediaWrap: {
     marginTop: 2,
     backgroundColor: colors.bgDeep,
   },
   singleImg: {
     width: '100%',
-    height: 270,
+    height: 210,
   },
   dotsRow: {
     position: 'absolute',
-    bottom: 10,
+    bottom: 8,
     left: 0,
     right: 0,
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 5,
+    gap: 4,
   },
   dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
     backgroundColor: 'rgba(255,255,255,0.45)',
   },
   dotActive: {
-    width: 18,
+    width: 15,
     backgroundColor: colors.white,
   },
   pollBox: {
-    marginHorizontal: 14,
-    marginBottom: 10,
-    padding: 12,
-    borderRadius: 14,
+    marginHorizontal: 12,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 12,
     backgroundColor: 'rgba(139,92,246,0.08)',
     borderWidth: 1,
     borderColor: colors.borderBrand,
-    gap: 8,
+    gap: 6,
   },
   pollQ: {
     color: colors.white,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   pollOpt: {
-    height: 38,
-    borderRadius: 10,
+    height: 34,
+    borderRadius: 9,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
@@ -426,7 +529,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
   },
   pollOptActive: {
     borderColor: colors.brandBright,
@@ -440,39 +543,39 @@ const styles = StyleSheet.create({
   },
   pollOptText: {
     color: colors.white,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
     flex: 1,
   },
   pollPct: {
     color: colors.textSecondary,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '800',
     marginLeft: 8,
   },
   pollMeta: {
     color: colors.textMuted,
-    fontSize: 11,
+    fontSize: 10.5,
   },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingVertical: 11,
+    paddingVertical: 8,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    marginTop: 4,
+    marginTop: 2,
   },
   actionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 4,
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 3,
   },
   actionText: {
     color: colors.textMuted,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '600',
   },
 });

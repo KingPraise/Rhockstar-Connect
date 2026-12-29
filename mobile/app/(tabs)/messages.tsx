@@ -1,19 +1,27 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   FlatList,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import * as Haptics from 'expo-haptics';
 import {
+  createCommunity,
+  deleteChatForUser,
   fetchAllUsers,
   fetchCommunities,
+  fetchLeaderboardUsers,
   getOrCreateChat,
   subscribeToUserChats,
+  toggleArchiveChat,
   type ChatThread,
   type Community,
 } from '../../src/lib/services';
@@ -21,27 +29,48 @@ import { timeAgo } from '../../src/lib/age';
 import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { BrandHeader } from '../../src/components/BrandHeader';
 import { Avatar } from '../../src/components/Avatar';
+import { GradientButton } from '../../src/components/GradientButton';
 import { colors } from '../../src/theme/colors';
+
+type MsgTab = 'dms' | 'communities' | 'leaderboard';
 
 export default function MessagesScreen() {
   const { profile, setUnreadMessages } = useAuthStore();
-  const [tab, setTab] = useState<'dms' | 'communities'>('dms');
+  const [tab, setTab] = useState<MsgTab>('dms');
+  const [showArchived, setShowArchived] = useState(false);
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
+  const [leaders, setLeaders] = useState<UserProfile[]>([]);
+  const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [usersMap, setUsersMap] = useState<Record<string, UserProfile>>({});
   const [search, setSearch] = useState('');
+
+  // Modals
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [userSearch, setUserSearch] = useState('');
+  const [newCommOpen, setNewCommOpen] = useState(false);
+  const [commName, setCommName] = useState('');
+  const [commDesc, setCommDesc] = useState('');
+  const [commCat, setCommCat] = useState('General');
+  const [creatingComm, setCreatingComm] = useState(false);
+
+  const openSwipeRef = useRef<SwipeableMethods | null>(null);
 
   useEffect(() => {
     if (!profile?.uid) return;
     const unsub = subscribeToUserChats(profile.uid, (list) => {
       setChats(list);
       const unread = list.reduce(
-        (sum, c) => sum + (c.unreadCount?.[profile.uid] || 0),
+        (sum, c) =>
+          (c.deletedFor || []).includes(profile.uid)
+            ? sum
+            : sum + (c.unreadCount?.[profile.uid] || 0),
         0
       );
       setUnreadMessages(unread);
     });
     void fetchAllUsers().then((list) => {
+      setUsersList(list);
       const map: Record<string, UserProfile> = {};
       list.forEach((u) => {
         map[u.uid] = u;
@@ -52,37 +81,158 @@ export default function MessagesScreen() {
     return () => unsub();
   }, [profile?.uid]);
 
+  useEffect(() => {
+    if (tab === 'leaderboard' && leaders.length === 0) {
+      void fetchLeaderboardUsers().then(setLeaders);
+    }
+  }, [tab]);
+
   const blocked = new Set(profile?.blockedUsers || []);
   const q = search.trim().toLowerCase();
 
-  const visibleChats = chats.filter((c) => {
-    const partnerId = c.participants.find((id) => id !== profile?.uid);
-    if (!partnerId || blocked.has(partnerId)) return false;
+  const nonDeletedChats = chats.filter((c) => {
+    if (!profile?.uid) return false;
+    if ((c.deletedFor || []).includes(profile.uid)) return false;
+    const partnerId = c.participants.find((id) => id !== profile.uid);
+    return Boolean(partnerId && !blocked.has(partnerId));
+  });
+
+  const archivedCount = nonDeletedChats.filter(
+    (c) => profile?.uid && (c.archivedFor || []).includes(profile.uid)
+  ).length;
+
+  const visibleChats = nonDeletedChats.filter((c) => {
+    const isArchived = Boolean(profile?.uid && (c.archivedFor || []).includes(profile.uid));
+    if (showArchived ? !isArchived : isArchived) return false;
     if (!q) return true;
+    const partnerId = c.participants.find((id) => id !== profile?.uid) || '';
     const partner = usersMap[partnerId];
     return `${partner?.fullName || ''} ${partner?.username || ''} ${c.lastMessage || ''}`
       .toLowerCase()
       .includes(q);
   });
 
-  const visibleCommunities = communities.filter((cm) =>
-    !q || `${cm.name} ${cm.description || ''}`.toLowerCase().includes(q)
+  const visibleCommunities = communities.filter(
+    (cm) => !q || `${cm.name} ${cm.description || ''} ${cm.category || ''}`.toLowerCase().includes(q)
   );
+
+  const handleStartChat = async (target: UserProfile) => {
+    if (!profile) return;
+    setNewChatOpen(false);
+    const thread = await getOrCreateChat(profile.uid, target.uid);
+    router.push(`/chat/${thread.id}`);
+  };
+
+  const handleCreateCommunity = async () => {
+    if (!profile || !commName.trim() || creatingComm) return;
+    setCreatingComm(true);
+    try {
+      const created = await createCommunity({
+        name: commName,
+        description: commDesc,
+        category: commCat,
+        creatorUid: profile.uid,
+      });
+      setCommunities((prev) => [created, ...prev]);
+      setCommName('');
+      setCommDesc('');
+      setNewCommOpen(false);
+      router.push(`/community/${created.id}`);
+    } finally {
+      setCreatingComm(false);
+    }
+  };
+
+  const handleArchiveToggle = (chat: ChatThread) => {
+    if (!profile?.uid) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const isArchived = (chat.archivedFor || []).includes(profile.uid);
+    openSwipeRef.current?.close();
+    void toggleArchiveChat(chat.id, profile.uid, !isArchived);
+  };
+
+  const handleDeleteChat = (chat: ChatThread) => {
+    if (!profile?.uid) return;
+    openSwipeRef.current?.close();
+    Alert.alert('Delete Conversation?', 'This hides the chat from your inbox until a new message arrives.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+          void deleteChatForUser(chat.id, profile.uid);
+        },
+      },
+    ]);
+  };
+
+  const renderRightActions = (chat: ChatThread) => {
+    const isArchived = Boolean(profile?.uid && (chat.archivedFor || []).includes(profile.uid));
+    return (
+      <View style={styles.swipeActions}>
+        <Pressable
+          style={[styles.swipeBtn, { backgroundColor: '#2563eb' }]}
+          onPress={() => handleArchiveToggle(chat)}
+        >
+          <Ionicons name={isArchived ? 'arrow-undo-outline' : 'archive-outline'} size={20} color={colors.white} />
+          <Text style={styles.swipeLbl}>{isArchived ? 'Unarchive' : 'Archive'}</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.swipeBtn, { backgroundColor: colors.rose }]}
+          onPress={() => handleDeleteChat(chat)}
+        >
+          <Ionicons name="trash-outline" size={20} color={colors.white} />
+          <Text style={styles.swipeLbl}>Delete</Text>
+        </Pressable>
+      </View>
+    );
+  };
+
+  const filteredModalUsers = usersList
+    .filter(
+      (u) =>
+        u.uid !== profile?.uid &&
+        !blocked.has(u.uid) &&
+        !u.isBanned &&
+        (!userSearch.trim() ||
+          `${u.fullName} ${u.username}`.toLowerCase().includes(userSearch.trim().toLowerCase()))
+    )
+    .slice(0, 30);
 
   return (
     <View style={styles.root}>
       <BrandHeader title="Messages" showLogo={false} showCreate={false} />
 
       <View style={styles.topPanel}>
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={18} color={colors.textDim} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={tab === 'dms' ? 'Search conversations...' : 'Search communities...'}
-            placeholderTextColor={colors.textDim}
-            value={search}
-            onChangeText={setSearch}
-          />
+        <View style={styles.searchRow}>
+          <View style={styles.searchBar}>
+            <Ionicons name="search" size={17} color={colors.textDim} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder={
+                tab === 'dms'
+                  ? 'Search conversations...'
+                  : tab === 'communities'
+                    ? 'Search communities...'
+                    : 'Rankings by Stardom XP'
+              }
+              placeholderTextColor={colors.textDim}
+              value={search}
+              onChangeText={setSearch}
+              editable={tab !== 'leaderboard'}
+            />
+          </View>
+          {tab === 'dms' && (
+            <Pressable style={styles.fabMini} onPress={() => setNewChatOpen(true)}>
+              <Ionicons name="create-outline" size={20} color={colors.white} />
+            </Pressable>
+          )}
+          {tab === 'communities' && (
+            <Pressable style={styles.fabMini} onPress={() => setNewCommOpen(true)}>
+              <Ionicons name="add" size={22} color={colors.white} />
+            </Pressable>
+          )}
         </View>
 
         <View style={styles.segment}>
@@ -91,7 +241,7 @@ export default function MessagesScreen() {
             onPress={() => setTab('dms')}
           >
             <Text style={[styles.segText, tab === 'dms' && { color: colors.white }]}>
-              Direct Messages
+              Chats
             </Text>
           </Pressable>
           <Pressable
@@ -99,13 +249,48 @@ export default function MessagesScreen() {
             onPress={() => setTab('communities')}
           >
             <Text style={[styles.segText, tab === 'communities' && { color: colors.white }]}>
-              Communities ({communities.length})
+              Groups ({communities.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.segBtn, tab === 'leaderboard' && styles.segActive]}
+            onPress={() => setTab('leaderboard')}
+          >
+            <Text style={[styles.segText, tab === 'leaderboard' && { color: colors.white }]}>
+              Ranks
             </Text>
           </Pressable>
         </View>
+
+        {tab === 'dms' && (
+          <View style={styles.archiveToggleRow}>
+            <Pressable
+              style={[styles.filterChip, !showArchived && styles.filterChipActive]}
+              onPress={() => setShowArchived(false)}
+            >
+              <Text style={[styles.filterText, !showArchived && { color: colors.white }]}>
+                Inbox
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[styles.filterChip, showArchived && styles.filterChipActive]}
+              onPress={() => setShowArchived(true)}
+            >
+              <Ionicons
+                name="archive-outline"
+                size={13}
+                color={showArchived ? colors.white : colors.textMuted}
+              />
+              <Text style={[styles.filterText, showArchived && { color: colors.white }]}>
+                Archived ({archivedCount})
+              </Text>
+            </Pressable>
+            <Text style={styles.swipeHint}>Swipe left on chat for options</Text>
+          </View>
+        )}
       </View>
 
-      {tab === 'dms' ? (
+      {tab === 'dms' && (
         <FlatList
           data={visibleChats}
           keyExtractor={(c) => c.id}
@@ -115,41 +300,64 @@ export default function MessagesScreen() {
             const partner = usersMap[partnerId];
             const unread = (profile?.uid && item.unreadCount?.[profile.uid]) || 0;
             return (
-              <Pressable
-                style={({ pressed }) => [styles.row, pressed && { opacity: 0.78 }]}
-                onPress={() => router.push(`/chat/${item.id}`)}
+              <Swipeable
+                ref={(r) => {
+                  if (r) openSwipeRef.current = r;
+                }}
+                renderRightActions={() => renderRightActions(item)}
+                overshootRight={false}
               >
-                <Avatar uri={partner?.avatar} name={partner?.fullName || 'Member'} size={50} />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <View style={styles.rowTop}>
-                    <Text style={styles.name} numberOfLines={1}>
-                      {partner?.fullName || 'Conversation'}
-                    </Text>
-                    <Text style={styles.time}>{timeAgo(item.lastMessageTime)}</Text>
+                <Pressable
+                  style={({ pressed }) => [styles.row, pressed && { opacity: 0.85 }]}
+                  onPress={() => router.push(`/chat/${item.id}`)}
+                >
+                  <View>
+                    <Avatar uri={partner?.avatar} name={partner?.fullName || 'Member'} size={48} />
+                    {partner?.isOnline && <View style={styles.onlineDot} />}
                   </View>
-                  <View style={styles.rowBottom}>
-                    <Text style={styles.preview} numberOfLines={1}>
-                      {item.lastMessage || 'Say hello!'}
-                    </Text>
-                    {unread > 0 && (
-                      <View style={styles.unreadPill}>
-                        <Text style={styles.unreadText}>{unread}</Text>
-                      </View>
-                    )}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={styles.rowTop}>
+                      <Text style={styles.name} numberOfLines={1}>
+                        {partner?.fullName || 'Conversation'}
+                      </Text>
+                      <Text style={styles.time}>{timeAgo(item.lastMessageTime)}</Text>
+                    </View>
+                    <View style={styles.rowBottom}>
+                      <Text style={styles.preview} numberOfLines={1}>
+                        {item.lastMessage || 'Say hello!'}
+                      </Text>
+                      {unread > 0 && (
+                        <View style={styles.unreadPill}>
+                          <Text style={styles.unreadText}>{unread}</Text>
+                        </View>
+                      )}
+                    </View>
                   </View>
-                </View>
-              </Pressable>
+                </Pressable>
+              </Swipeable>
             );
           }}
           ListEmptyComponent={
             <View style={styles.empty}>
-              <Ionicons name="chatbubbles-outline" size={44} color={colors.textDim} />
-              <Text style={styles.emptyTitle}>No messages yet</Text>
-              <Text style={styles.emptySub}>Tap a member on the feed or matches to start chatting.</Text>
+              <Ionicons
+                name={showArchived ? 'archive-outline' : 'chatbubbles-outline'}
+                size={42}
+                color={colors.textDim}
+              />
+              <Text style={styles.emptyTitle}>
+                {showArchived ? 'No archived chats' : 'No messages yet'}
+              </Text>
+              <Text style={styles.emptySub}>
+                {showArchived
+                  ? 'Swipe left on any chat to archive it here.'
+                  : 'Tap the compose button above to start chatting.'}
+              </Text>
             </View>
           }
         />
-      ) : (
+      )}
+
+      {tab === 'communities' && (
         <FlatList
           data={visibleCommunities}
           keyExtractor={(c) => c.id}
@@ -159,7 +367,7 @@ export default function MessagesScreen() {
               style={({ pressed }) => [styles.row, pressed && { opacity: 0.78 }]}
               onPress={() => router.push(`/community/${item.id}`)}
             >
-              <Avatar uri={item.image} name={item.name} size={50} borderColor={colors.brand} />
+              <Avatar uri={item.image} name={item.name} size={48} borderColor={colors.brand} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.name} numberOfLines={1}>
                   {item.name}
@@ -173,12 +381,137 @@ export default function MessagesScreen() {
           )}
           ListEmptyComponent={
             <View style={styles.empty}>
-              <Ionicons name="people-outline" size={44} color={colors.textDim} />
+              <Ionicons name="people-outline" size={42} color={colors.textDim} />
               <Text style={styles.emptyTitle}>No communities found</Text>
+              <Text style={styles.emptySub}>Tap + above to create a community channel.</Text>
             </View>
           }
         />
       )}
+
+      {tab === 'leaderboard' && (
+        <FlatList
+          data={leaders}
+          keyExtractor={(u) => u.uid}
+          contentContainerStyle={styles.list}
+          renderItem={({ item, index }) => (
+            <Pressable
+              style={styles.row}
+              onPress={() => router.push(`/user/${item.uid}`)}
+            >
+              <View
+                style={[
+                  styles.rankBadge,
+                  index === 0 && { backgroundColor: colors.amberSoft, borderColor: colors.amber },
+                  index === 1 && { backgroundColor: 'rgba(148,163,184,0.2)', borderColor: '#cbd5e1' },
+                  index === 2 && { backgroundColor: 'rgba(217,119,6,0.2)', borderColor: '#fb923c' },
+                ]}
+              >
+                <Text style={styles.rankNum}>{index + 1}</Text>
+              </View>
+              <Avatar uri={item.avatar} name={item.fullName} size={44} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.name} numberOfLines={1}>{item.fullName}</Text>
+                <Text style={styles.preview}>
+                  @{item.username} • {item.stardomRank || 'Explorer'}
+                </Text>
+              </View>
+              <View style={styles.xpPill}>
+                <Ionicons name="flash" size={12} color={colors.amber} />
+                <Text style={styles.xpText}>{Number(item.stardomXP || 0)} XP</Text>
+              </View>
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Ionicons name="trophy-outline" size={42} color={colors.textDim} />
+              <Text style={styles.emptyTitle}>Loading Stardom Leaderboard...</Text>
+            </View>
+          }
+        />
+      )}
+
+      {/* New Chat Modal */}
+      <Modal visible={newChatOpen} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHead}>
+              <Text style={styles.modalTitle}>Start New Chat</Text>
+              <Pressable onPress={() => setNewChatOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.white} />
+              </Pressable>
+            </View>
+            <View style={styles.searchBar}>
+              <Ionicons name="search" size={17} color={colors.textDim} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search members..."
+                placeholderTextColor={colors.textDim}
+                value={userSearch}
+                onChangeText={setUserSearch}
+                autoFocus
+              />
+            </View>
+            <FlatList
+              data={filteredModalUsers}
+              keyExtractor={(u) => u.uid}
+              style={{ maxHeight: 360, marginTop: 10 }}
+              renderItem={({ item }) => (
+                <Pressable style={styles.modalUserRow} onPress={() => void handleStartChat(item)}>
+                  <Avatar uri={item.avatar} name={item.fullName} size={40} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.name}>{item.fullName}</Text>
+                    <Text style={styles.preview}>@{item.username}</Text>
+                  </View>
+                  <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.brandBright} />
+                </Pressable>
+              )}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* Create Community Modal */}
+      <Modal visible={newCommOpen} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHead}>
+              <Text style={styles.modalTitle}>Create Community</Text>
+              <Pressable onPress={() => setNewCommOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.white} />
+              </Pressable>
+            </View>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Community name (e.g. Lagos Tech Founders)"
+              placeholderTextColor={colors.textDim}
+              value={commName}
+              onChangeText={setCommName}
+            />
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Category (Tech, Music, Business, Careers...)"
+              placeholderTextColor={colors.textDim}
+              value={commCat}
+              onChangeText={setCommCat}
+            />
+            <TextInput
+              style={[styles.modalInput, { minHeight: 80, textAlignVertical: 'top' }]}
+              placeholder="What is this community about?"
+              placeholderTextColor={colors.textDim}
+              value={commDesc}
+              onChangeText={setCommDesc}
+              multiline
+            />
+            <GradientButton
+              title="Create Community"
+              onPress={handleCreateCommunity}
+              loading={creatingComm}
+              disabled={!commName.trim()}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -187,23 +520,33 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   topPanel: {
     backgroundColor: colors.surface,
-    padding: 14,
-    gap: 10,
+    padding: 12,
+    gap: 9,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   searchBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     backgroundColor: colors.input,
     borderRadius: 12,
     paddingHorizontal: 12,
-    height: 42,
+    height: 40,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  searchInput: { flex: 1, color: colors.white, fontSize: 14 },
+  searchInput: { flex: 1, color: colors.white, fontSize: 13.5 },
+  fabMini: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.brand,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   segment: {
     flexDirection: 'row',
     backgroundColor: colors.input,
@@ -211,36 +554,125 @@ const styles = StyleSheet.create({
     padding: 3,
     gap: 3,
   },
-  segBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
+  segBtn: { flex: 1, paddingVertical: 7, borderRadius: 9, alignItems: 'center' },
   segActive: { backgroundColor: colors.brand },
-  segText: { color: colors.textMuted, fontSize: 12.5, fontWeight: '700' },
-  list: { padding: 14, gap: 10 },
+  segText: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
+  archiveToggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  filterChipActive: { backgroundColor: colors.brandSoft, borderColor: colors.brandBright },
+  filterText: { color: colors.textMuted, fontSize: 11.5, fontWeight: '700' },
+  swipeHint: { color: colors.textDim, fontSize: 10.5, marginLeft: 'auto' },
+  list: { padding: 12, gap: 9, paddingBottom: 92 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 18,
+    gap: 11,
+    padding: 11,
+    borderRadius: 16,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,
   },
+  onlineDot: {
+    position: 'absolute',
+    right: 1,
+    bottom: 1,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    backgroundColor: colors.emerald,
+    borderWidth: 2,
+    borderColor: colors.card,
+  },
+  swipeActions: { flexDirection: 'row', alignItems: 'stretch', gap: 6, marginLeft: 8 },
+  swipeBtn: {
+    width: 72,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  swipeLbl: { color: colors.white, fontSize: 10.5, fontWeight: '800' },
   rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  rowBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 3 },
-  name: { color: colors.white, fontSize: 15, fontWeight: '700', flex: 1, marginRight: 8 },
-  time: { color: colors.textDim, fontSize: 11.5 },
-  preview: { color: colors.textMuted, fontSize: 13, flex: 1, marginRight: 8 },
+  rowBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 },
+  name: { color: colors.white, fontSize: 14, fontWeight: '700', flex: 1, marginRight: 8 },
+  time: { color: colors.textDim, fontSize: 11 },
+  preview: { color: colors.textMuted, fontSize: 12.5, flex: 1, marginRight: 8 },
   unreadPill: {
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    paddingHorizontal: 6,
+    minWidth: 19,
+    height: 19,
+    borderRadius: 9.5,
+    paddingHorizontal: 5,
     backgroundColor: colors.brand,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  unreadText: { color: colors.white, fontSize: 10.5, fontWeight: '800' },
-  empty: { alignItems: 'center', paddingVertical: 64, gap: 8 },
-  emptyTitle: { color: colors.white, fontSize: 17, fontWeight: '800' },
-  emptySub: { color: colors.textMuted, fontSize: 13.5, textAlign: 'center', paddingHorizontal: 28 },
+  unreadText: { color: colors.white, fontSize: 10, fontWeight: '800' },
+  rankBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rankNum: { color: colors.white, fontSize: 12, fontWeight: '900' },
+  xpPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: colors.amberSoft,
+  },
+  xpText: { color: colors.amber, fontSize: 11, fontWeight: '800' },
+  empty: { alignItems: 'center', paddingVertical: 56, gap: 7 },
+  emptyTitle: { color: colors.white, fontSize: 16, fontWeight: '800' },
+  emptySub: { color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingHorizontal: 28 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2,6,23,0.78)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 18,
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderStrong,
+  },
+  modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  modalTitle: { color: colors.white, fontSize: 17, fontWeight: '800' },
+  modalInput: {
+    backgroundColor: colors.input,
+    borderRadius: 12,
+    padding: 12,
+    color: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    fontSize: 14,
+  },
+  modalUserRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
 });

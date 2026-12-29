@@ -17,7 +17,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeInDown,
+  FadeInUp,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { loginUser, resetPassword } from '../../src/lib/auth';
 import { GradientButton } from '../../src/components/GradientButton';
 import { colors } from '../../src/theme/colors';
@@ -33,11 +42,25 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const orbFloat = useSharedValue(0);
+
   useEffect(() => {
     void AsyncStorage.getItem(REMEMBER_KEY).then((val) => {
       if (val) setIdentifier(val);
     });
+    orbFloat.value = withRepeat(
+      withSequence(
+        withTiming(-18, { duration: 3400, easing: Easing.inOut(Easing.ease) }),
+        withTiming(18, { duration: 3400, easing: Easing.inOut(Easing.ease) })
+      ),
+      -1,
+      true
+    );
   }, []);
+
+  const orbStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: orbFloat.value }],
+  }));
 
   const handleLogin = async () => {
     if (loading) return;
@@ -79,6 +102,7 @@ export default function LoginScreen() {
   return (
     <View style={styles.root}>
       <LinearGradient colors={['#180d33', '#090d1f', '#040611']} style={StyleSheet.absoluteFill} />
+      <Animated.View pointerEvents="none" style={[styles.ambientOrb, orbStyle]} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -141,6 +165,9 @@ export default function LoginScreen() {
                   placeholderTextColor={colors.textDim}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="username"
+                  textContentType="username"
+                  importantForAutofill="yes"
                   value={identifier}
                   onChangeText={setIdentifier}
                   returnKeyType="next"
@@ -157,6 +184,9 @@ export default function LoginScreen() {
                   placeholder="Enter your password"
                   placeholderTextColor={colors.textDim}
                   secureTextEntry={!showPass}
+                  autoComplete="current-password"
+                  textContentType="password"
+                  importantForAutofill="yes"
                   value={password}
                   onChangeText={setPassword}
                   returnKeyType="go"
@@ -212,7 +242,16 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
+  root: { flex: 1, backgroundColor: colors.bg, overflow: 'hidden' },
+  ambientOrb: {
+    position: 'absolute',
+    top: -40,
+    right: -70,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: 'rgba(168,85,247,0.22)',
+  },
   scroll: { flexGrow: 1, paddingHorizontal: 22 },
   topRow: {
     flexDirection: 'row',

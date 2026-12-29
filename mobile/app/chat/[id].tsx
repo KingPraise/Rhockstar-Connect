@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -10,20 +13,32 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
+import * as Haptics from 'expo-haptics';
 import { db } from '../../src/lib/firebase';
 import {
+  deleteChatMessageForEveryone,
+  deleteChatMessageForMe,
+  editChatMessage,
   fetchUserById,
+  markChatMessagesRead,
   sendChatMessage,
   subscribeToChatMessages,
   type ChatMessage,
 } from '../../src/lib/services';
 import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { Avatar } from '../../src/components/Avatar';
+import { VoiceNotePlayer } from '../../src/components/VoiceNotePlayer';
+import { ImageViewerModal } from '../../src/components/ImageViewerModal';
 import { colors } from '../../src/theme/colors';
 
 export default function ChatDetailScreen() {
@@ -34,7 +49,25 @@ export default function ChatDetailScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const listRef = useRef<FlatList>(null);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+
+  // Voice Note Recorder
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSecs, setRecordSecs] = useState(0);
+  const listRef = useRef<FlatList<ChatMessage>>(null);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecordSecs(0);
+      return;
+    }
+    const timer = setInterval(() => setRecordSecs((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [isRecording]);
 
   useEffect(() => {
     if (!id || !profile?.uid) return;
@@ -45,44 +78,175 @@ export default function ChatDetailScreen() {
       if (other) {
         void fetchUserById(other).then(setPartner);
       }
-      void updateDoc(doc(db, 'chats', id), { [`unreadCount.${profile.uid}`]: 0 }).catch(() => {});
     });
 
     const unsub = subscribeToChatMessages(id, (msgs) => {
       setMessages(msgs);
+      void markChatMessagesRead(id, profile.uid, msgs);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
     });
     return () => unsub();
   }, [id, profile?.uid]);
 
-  const handleSend = async (imageUri?: string) => {
-    if (!id || !profile || (!text.trim() && !imageUri) || sending) return;
+  const visibleMessages = messages.filter(
+    (m) => !(profile?.uid && m.deletedForMe?.includes(profile.uid))
+  );
+
+  const handleSend = async (media?: { imageUri?: string; audioUri?: string }) => {
+    if (!id || !profile || sending) return;
+
+    if (editingMsg && !media) {
+      const clean = text.trim();
+      if (!clean) return;
+      setSending(true);
+      try {
+        await editChatMessage(id, editingMsg.id, clean);
+        setEditingMsg(null);
+        setText('');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    if (!text.trim() && !media?.imageUri && !media?.audioUri) return;
     setSending(true);
     const body = text;
+    const reply = replyTo;
     setText('');
+    setReplyTo(null);
     try {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       await sendChatMessage({
         chatId: id,
         sender: profile,
         recipientId: partner?.uid,
         text: body,
-        imageUri,
+        imageUri: media?.imageUri,
+        audioUri: media?.audioUri,
+        replyToId: reply?.id,
+        replyToText: reply
+          ? reply.type === 'image'
+            ? '📷 Photo'
+            : reply.type === 'audio'
+              ? '🎤 Voice note'
+              : reply.text?.slice(0, 70)
+          : undefined,
       });
+    } catch (err) {
+      Alert.alert('Send Failed', (err as Error).message || 'Could not send message.');
     } finally {
       setSending(false);
     }
   };
 
-  const handlePickPhoto = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return;
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.75,
-    });
-    if (!res.canceled && res.assets[0]?.uri) {
-      await handleSend(res.assets[0].uri);
+  const handlePickPhoto = async (useCamera: boolean) => {
+    setAttachOpen(false);
+    const perm = useCamera
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission Needed', 'Please grant access to attach photos.');
+      return;
     }
+    const res = useCamera
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.78 })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.78 });
+    if (!res.canceled && res.assets[0]?.uri) {
+      await handleSend({ imageUri: res.assets[0].uri });
+    }
+  };
+
+  const toggleVoiceNote = async () => {
+    if (isRecording) {
+      try {
+        await recorder.stop();
+        const uri = recorder.uri;
+        setIsRecording(false);
+        if (uri) {
+          await handleSend({ audioUri: uri });
+        }
+      } catch {
+        setIsRecording(false);
+      }
+      return;
+    }
+
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Microphone Needed', 'Allow microphone access to send voice notes.');
+      return;
+    }
+    try {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setIsRecording(true);
+    } catch {
+      Alert.alert('Recording Error', 'Could not start recording.');
+    }
+  };
+
+  const cancelVoiceNote = async () => {
+    try {
+      await recorder.stop();
+    } catch {
+      // ignore
+    }
+    setIsRecording(false);
+  };
+
+  const handleLongPress = (msg: ChatMessage) => {
+    if (!id || !profile || msg.isDeleted) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const isMine = msg.senderId === profile.uid;
+    Alert.alert('Message Options', undefined, [
+      {
+        text: 'Reply',
+        onPress: () => {
+          setEditingMsg(null);
+          setReplyTo(msg);
+        },
+      },
+      ...(isMine && msg.type === 'text'
+        ? [
+            {
+              text: 'Edit',
+              onPress: () => {
+                setReplyTo(null);
+                setEditingMsg(msg);
+                setText(msg.text || '');
+              },
+            },
+          ]
+        : []),
+      {
+        text: 'Delete for Me',
+        style: 'destructive' as const,
+        onPress: () => void deleteChatMessageForMe(id, msg.id, profile.uid),
+      },
+      ...(isMine
+        ? [
+            {
+              text: 'Delete for Everyone',
+              style: 'destructive' as const,
+              onPress: () => void deleteChatMessageForEveryone(id, msg.id),
+            },
+          ]
+        : []),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
+  };
+
+  const renderTicks = (msg: ChatMessage) => {
+    if (msg.isDeleted) return null;
+    if (msg.status === 'read') {
+      return <Ionicons name="checkmark-done" size={14} color={colors.cyan} />;
+    }
+    if (msg.status === 'delivered') {
+      return <Ionicons name="checkmark-done" size={14} color="rgba(255,255,255,0.72)" />;
+    }
+    return <Ionicons name="checkmark" size={14} color="rgba(255,255,255,0.68)" />;
   };
 
   return (
@@ -95,10 +259,15 @@ export default function ChatDetailScreen() {
           style={styles.partnerWrap}
           onPress={() => partner && router.push(`/user/${partner.uid}`)}
         >
-          <Avatar uri={partner?.avatar} name={partner?.fullName || 'Chat'} size={36} />
+          <View>
+            <Avatar uri={partner?.avatar} name={partner?.fullName || 'Chat'} size={36} />
+            {partner?.isOnline && <View style={styles.onlineDot} />}
+          </View>
           <View>
             <Text style={styles.partnerName}>{partner?.fullName || 'Conversation'}</Text>
-            <Text style={styles.partnerSub}>@{partner?.username || 'member'}</Text>
+            <Text style={styles.partnerSub}>
+              {partner?.isOnline ? 'Online now' : `@${partner?.username || 'member'}`}
+            </Text>
           </View>
         </Pressable>
       </View>
@@ -109,46 +278,184 @@ export default function ChatDetailScreen() {
       >
         <FlatList
           ref={listRef}
-          data={messages}
+          data={visibleMessages}
           keyExtractor={(m) => m.id}
           contentContainerStyle={styles.list}
           renderItem={({ item }) => {
             const mine = item.senderId === profile?.uid;
             return (
-              <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleOther]}>
-                {item.mediaUrl && (
-                  <Image
-                    source={{ uri: item.mediaUrl }}
-                    style={styles.msgImg}
-                    contentFit="cover"
-                  />
+              <Pressable
+                onLongPress={() => handleLongPress(item)}
+                delayLongPress={260}
+                style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleOther]}
+              >
+                {Boolean(item.replyToText) && !item.isDeleted && (
+                  <View style={[styles.replyQuote, mine && styles.replyQuoteMine]}>
+                    <Text style={styles.replyQuoteText} numberOfLines={2}>
+                      {item.replyToText}
+                    </Text>
+                  </View>
                 )}
-                {Boolean(item.text) && <Text style={styles.msgText}>{item.text}</Text>}
-              </View>
+
+                {item.type === 'image' && Boolean(item.mediaUrl) && !item.isDeleted && (
+                  <Pressable onPress={() => setViewerUrl(item.mediaUrl!)}>
+                    <Image
+                      source={{ uri: item.mediaUrl }}
+                      style={styles.msgImg}
+                      contentFit="cover"
+                    />
+                  </Pressable>
+                )}
+
+                {item.type === 'audio' && Boolean(item.mediaUrl) && !item.isDeleted && (
+                  <VoiceNotePlayer url={item.mediaUrl!} compact isMine={mine} />
+                )}
+
+                {item.type === 'document' && Boolean(item.mediaUrl) && !item.isDeleted && (
+                  <Pressable
+                    style={styles.docRow}
+                    onPress={() => void Linking.openURL(item.mediaUrl!)}
+                  >
+                    <Ionicons name="document-text" size={20} color={colors.white} />
+                    <Text style={styles.docName} numberOfLines={1}>
+                      {item.documentName || 'Attachment'}
+                    </Text>
+                  </Pressable>
+                )}
+
+                {Boolean(item.text) && (
+                  <Text style={[styles.msgText, item.isDeleted && styles.deletedText]}>
+                    {item.text}
+                  </Text>
+                )}
+
+                <View style={styles.metaRow}>
+                  {item.isEdited && !item.isDeleted && (
+                    <Text style={styles.editedLbl}>edited</Text>
+                  )}
+                  {mine && renderTicks(item)}
+                </View>
+              </Pressable>
             );
           }}
         />
 
+        {/* Reply / Edit Banner */}
+        {(replyTo || editingMsg) && (
+          <View style={styles.contextBanner}>
+            <Ionicons
+              name={editingMsg ? 'pencil' : 'return-up-back'}
+              size={16}
+              color={colors.brandBright}
+            />
+            <Text style={styles.contextText} numberOfLines={1}>
+              {editingMsg
+                ? `Editing: ${editingMsg.text}`
+                : `Replying to: ${replyTo?.text || 'Attachment'}`}
+            </Text>
+            <Pressable
+              onPress={() => {
+                setReplyTo(null);
+                setEditingMsg(null);
+                if (editingMsg) setText('');
+              }}
+            >
+              <Ionicons name="close" size={18} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        )}
+
+        {/* Composer Bar with Attachment Sheet (+), Voice Note Mic & Send */}
         <View style={[styles.inputBar, { paddingBottom: insets.bottom + 8 }]}>
-          <Pressable style={styles.iconBtn} onPress={handlePickPhoto}>
-            <Ionicons name="image-outline" size={22} color={colors.emerald} />
-          </Pressable>
-          <TextInput
-            style={styles.input}
-            placeholder="Message..."
-            placeholderTextColor={colors.textDim}
-            value={text}
-            onChangeText={setText}
-          />
-          <Pressable
-            style={[styles.sendBtn, (!text.trim() || sending) && { opacity: 0.45 }]}
-            onPress={() => handleSend()}
-            disabled={!text.trim() || sending}
-          >
-            <Ionicons name="send" size={18} color={colors.white} />
-          </Pressable>
+          {isRecording ? (
+            <View style={styles.recordingBar}>
+              <Pressable onPress={() => void cancelVoiceNote()} style={styles.iconBtn}>
+                <Ionicons name="trash-outline" size={20} color={colors.rose} />
+              </Pressable>
+              <View style={styles.recDot} />
+              <Text style={styles.recText}>Recording voice note... {recordSecs}s</Text>
+              <Pressable style={styles.sendBtn} onPress={() => void toggleVoiceNote()}>
+                <Ionicons name="send" size={17} color={colors.white} />
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <Pressable style={styles.iconBtn} onPress={() => setAttachOpen(true)}>
+                <Ionicons name="add-circle-outline" size={24} color={colors.brandBright} />
+              </Pressable>
+              <TextInput
+                style={styles.input}
+                placeholder={editingMsg ? 'Update message...' : 'Message...'}
+                placeholderTextColor={colors.textDim}
+                value={text}
+                onChangeText={setText}
+                multiline
+              />
+              {text.trim() ? (
+                <Pressable
+                  style={[styles.sendBtn, sending && { opacity: 0.5 }]}
+                  onPress={() => void handleSend()}
+                  disabled={sending}
+                >
+                  <Ionicons name={editingMsg ? 'checkmark' : 'send'} size={18} color={colors.white} />
+                </Pressable>
+              ) : (
+                <Pressable
+                  style={[styles.micBtn, sending && { opacity: 0.5 }]}
+                  onPress={() => void toggleVoiceNote()}
+                  disabled={sending}
+                >
+                  <Ionicons name="mic" size={19} color={colors.white} />
+                </Pressable>
+              )}
+            </>
+          )}
         </View>
       </KeyboardAvoidingView>
+
+      {/* Attachment Modal */}
+      <Modal visible={attachOpen} transparent animationType="fade">
+        <Pressable style={styles.attachBackdrop} onPress={() => setAttachOpen(false)}>
+          <View style={[styles.attachSheet, { paddingBottom: insets.bottom + 18 }]}>
+            <Text style={styles.attachTitle}>Attach Media</Text>
+            <View style={styles.attachRow}>
+              <Pressable style={styles.attachItem} onPress={() => void handlePickPhoto(false)}>
+                <View style={[styles.attachIcon, { backgroundColor: colors.emeraldSoft }]}>
+                  <Ionicons name="images" size={22} color={colors.emerald} />
+                </View>
+                <Text style={styles.attachLbl}>Gallery</Text>
+              </Pressable>
+              <Pressable style={styles.attachItem} onPress={() => void handlePickPhoto(true)}>
+                <View style={[styles.attachIcon, { backgroundColor: colors.cyanSoft }]}>
+                  <Ionicons name="camera" size={22} color={colors.cyan} />
+                </View>
+                <Text style={styles.attachLbl}>Camera</Text>
+              </Pressable>
+              <Pressable
+                style={styles.attachItem}
+                onPress={() => {
+                  setAttachOpen(false);
+                  void toggleVoiceNote();
+                }}
+              >
+                <View style={[styles.attachIcon, { backgroundColor: colors.roseSoft }]}>
+                  <Ionicons name="mic" size={22} color={colors.rose} />
+                </View>
+                <Text style={styles.attachLbl}>Voice Note</Text>
+              </Pressable>
+            </View>
+          </View>
+        </Pressable>
+      </Modal>
+
+      {viewerUrl && (
+        <ImageViewerModal
+          visible={Boolean(viewerUrl)}
+          images={[viewerUrl]}
+          initialIndex={0}
+          onClose={() => setViewerUrl(null)}
+        />
+      )}
     </View>
   );
 }
@@ -167,10 +474,21 @@ const styles = StyleSheet.create({
   },
   backBtn: { padding: 6 },
   partnerWrap: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
-  partnerName: { color: colors.white, fontSize: 15.5, fontWeight: '800' },
-  partnerSub: { color: colors.textMuted, fontSize: 12 },
-  list: { padding: 14, gap: 8 },
-  bubble: { maxWidth: '78%', borderRadius: 18, padding: 11, gap: 6 },
+  onlineDot: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: colors.emerald,
+    borderWidth: 2,
+    borderColor: colors.surface,
+  },
+  partnerName: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  partnerSub: { color: colors.textMuted, fontSize: 11.5 },
+  list: { padding: 12, gap: 7 },
+  bubble: { maxWidth: '80%', borderRadius: 16, paddingHorizontal: 11, paddingVertical: 8, gap: 5 },
   bubbleMine: { alignSelf: 'flex-end', backgroundColor: colors.brand, borderBottomRightRadius: 4 },
   bubbleOther: {
     alignSelf: 'flex-start',
@@ -179,36 +497,112 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderBottomLeftRadius: 4,
   },
-  msgImg: { width: 210, height: 160, borderRadius: 12 },
-  msgText: { color: colors.white, fontSize: 14.5, lineHeight: 20 },
-  inputBar: {
+  replyQuote: {
+    borderLeftWidth: 2.5,
+    borderLeftColor: colors.cyan,
+    paddingLeft: 7,
+    paddingVertical: 2,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderRadius: 5,
+  },
+  replyQuoteMine: { borderLeftColor: 'rgba(255,255,255,0.85)', backgroundColor: 'rgba(0,0,0,0.16)' },
+  replyQuoteText: { color: 'rgba(255,255,255,0.8)', fontSize: 11.5 },
+  msgImg: { width: 205, height: 155, borderRadius: 11 },
+  docRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    padding: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  docName: { color: colors.white, fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  msgText: { color: colors.white, fontSize: 14, lineHeight: 19 },
+  deletedText: { fontStyle: 'italic', color: 'rgba(255,255,255,0.6)' },
+  metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5 },
+  editedLbl: { color: 'rgba(255,255,255,0.6)', fontSize: 10, fontStyle: 'italic' },
+  contextBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: colors.card,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderBrand,
+  },
+  contextText: { flex: 1, color: colors.textSecondary, fontSize: 12.5 },
+  inputBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
     paddingHorizontal: 10,
     paddingTop: 8,
     backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  iconBtn: { padding: 8 },
+  recordingBar: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.roseSoft,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(244,63,94,0.35)',
+  },
+  recDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.rose },
+  recText: { flex: 1, color: colors.white, fontSize: 13, fontWeight: '700' },
+  iconBtn: { padding: 6 },
   input: {
     flex: 1,
     backgroundColor: colors.input,
-    borderRadius: 999,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    maxHeight: 96,
     color: colors.white,
-    fontSize: 14.5,
+    fontSize: 14,
     borderWidth: 1,
     borderColor: colors.border,
   },
   sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: colors.brand,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  micBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.cyan,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachBackdrop: { flex: 1, backgroundColor: 'rgba(2,6,23,0.7)', justifyContent: 'flex-end' },
+  attachSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 18,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderStrong,
+  },
+  attachTitle: { color: colors.white, fontSize: 16, fontWeight: '800', marginBottom: 14 },
+  attachRow: { flexDirection: 'row', justifyContent: 'space-around' },
+  attachItem: { alignItems: 'center', gap: 7 },
+  attachIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachLbl: { color: colors.textSecondary, fontSize: 12.5, fontWeight: '700' },
 });

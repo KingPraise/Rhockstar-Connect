@@ -22,7 +22,7 @@ export function VideoPostPlayer({ url }: { url: string }) {
 const styles = StyleSheet.create({
   container: {
     width: '100%',
-    height: 260,
+    height: 220,
     backgroundColor: colors.bgDeep,
     overflow: 'hidden',
   },

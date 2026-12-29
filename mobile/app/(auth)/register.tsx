@@ -154,6 +154,10 @@ export default function RegisterScreen() {
                   style={styles.input}
                   placeholder="John Doe"
                   placeholderTextColor={colors.textDim}
+                  autoCapitalize="words"
+                  autoComplete="name"
+                  textContentType="name"
+                  importantForAutofill="yes"
                   value={fullName}
                   onChangeText={setFullName}
                 />
@@ -170,6 +174,9 @@ export default function RegisterScreen() {
                   placeholderTextColor={colors.textDim}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="username-new"
+                  textContentType="username"
+                  importantForAutofill="yes"
                   value={username}
                   onChangeText={(v) => setUsername(v.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
                 />
@@ -187,6 +194,9 @@ export default function RegisterScreen() {
                   keyboardType="email-address"
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  importantForAutofill="yes"
                   value={email}
                   onChangeText={setEmail}
                 />
@@ -232,6 +242,9 @@ export default function RegisterScreen() {
                   placeholder="Create a strong password"
                   placeholderTextColor={colors.textDim}
                   secureTextEntry={!showPass}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  importantForAutofill="yes"
                   value={password}
                   onChangeText={setPassword}
                 />
@@ -263,6 +276,9 @@ export default function RegisterScreen() {
                   placeholder="Re-enter your password"
                   placeholderTextColor={colors.textDim}
                   secureTextEntry={!showConfirm}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  importantForAutofill="yes"
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
                 />

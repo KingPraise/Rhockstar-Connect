@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore } from '../../src/store/useAuthStore';
+import { AIAssistantFab } from '../../src/components/AIAssistantFab';
 import { colors } from '../../src/theme/colors';
 
 function TabIcon({
@@ -36,95 +37,98 @@ export default function TabsLayout() {
   const { unreadMessages } = useAuthStore();
 
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: colors.brandBright,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-          borderTopWidth: 1,
-          height: 60 + Math.max(insets.bottom, 6),
-          paddingTop: 8,
-          paddingBottom: Math.max(insets.bottom, 8),
-        },
-        tabBarLabelStyle: {
-          fontSize: 10.5,
-          fontWeight: '700',
-          marginTop: 2,
-        },
-      }}
-      screenListeners={{
-        tabPress: () => {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        },
-      }}
-    >
-      <Tabs.Screen
-        name="feed"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon name="home-outline" focusedName="home" focused={focused} color={color} />
-          ),
+    <View style={{ flex: 1 }}>
+      <Tabs
+        screenOptions={{
+          headerShown: false,
+          tabBarActiveTintColor: colors.brandBright,
+          tabBarInactiveTintColor: colors.textMuted,
+          tabBarStyle: {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
+            borderTopWidth: 1,
+            height: 60 + Math.max(insets.bottom, 6),
+            paddingTop: 8,
+            paddingBottom: Math.max(insets.bottom, 8),
+          },
+          tabBarLabelStyle: {
+            fontSize: 10.5,
+            fontWeight: '700',
+            marginTop: 2,
+          },
         }}
-      />
-      <Tabs.Screen
-        name="dating"
-        options={{
-          title: 'Dating',
-          tabBarActiveTintColor: colors.rose,
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon name="heart-outline" focusedName="heart" focused={focused} color={color} />
-          ),
+        screenListeners={{
+          tabPress: () => {
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          },
         }}
-      />
-      <Tabs.Screen
-        name="jobs"
-        options={{
-          title: 'Jobs',
-          tabBarActiveTintColor: colors.cyan,
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon
-              name="briefcase-outline"
-              focusedName="briefcase"
-              focused={focused}
-              color={color}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="messages"
-        options={{
-          title: 'Messages',
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon
-              name="chatbubbles-outline"
-              focusedName="chatbubbles"
-              focused={focused}
-              color={color}
-              badge={unreadMessages}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: 'Profile',
-          tabBarIcon: ({ focused, color }) => (
-            <TabIcon
-              name="person-outline"
-              focusedName="person"
-              focused={focused}
-              color={color}
-            />
-          ),
-        }}
-      />
-    </Tabs>
+      >
+        <Tabs.Screen
+          name="feed"
+          options={{
+            title: 'Home',
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon name="home-outline" focusedName="home" focused={focused} color={color} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="dating"
+          options={{
+            title: 'Dating',
+            tabBarActiveTintColor: colors.rose,
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon name="heart-outline" focusedName="heart" focused={focused} color={color} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="jobs"
+          options={{
+            title: 'Jobs',
+            tabBarActiveTintColor: colors.cyan,
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon
+                name="briefcase-outline"
+                focusedName="briefcase"
+                focused={focused}
+                color={color}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="messages"
+          options={{
+            title: 'Messages',
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon
+                name="chatbubbles-outline"
+                focusedName="chatbubbles"
+                focused={focused}
+                color={color}
+                badge={unreadMessages}
+              />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="profile"
+          options={{
+            title: 'Profile',
+            tabBarIcon: ({ focused, color }) => (
+              <TabIcon
+                name="person-outline"
+                focusedName="person"
+                focused={focused}
+                color={color}
+              />
+            ),
+          }}
+        />
+      </Tabs>
+      <AIAssistantFab />
+    </View>
   );
 }
 

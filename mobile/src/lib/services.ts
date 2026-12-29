@@ -59,6 +59,8 @@ export interface Post {
   imageUrl?: string;
   images?: string[];
   videoUrl?: string;
+  documentUrl?: string;
+  documentName?: string;
   poll?: PollData;
   createdAt: unknown;
   likes: string[];
@@ -100,15 +102,27 @@ export interface ChatThread {
   lastMessage: string;
   lastMessageTime: unknown;
   unreadCount?: Record<string, number>;
+  archivedFor?: string[];
+  deletedFor?: string[];
+  typingStatus?: Record<string, boolean>;
 }
 
 export interface ChatMessage {
   id: string;
   chatId: string;
   senderId: string;
+  senderName?: string;
+  senderAvatar?: string;
   text: string;
   type?: 'text' | 'image' | 'audio' | 'document';
   mediaUrl?: string;
+  documentName?: string;
+  status?: 'sent' | 'delivered' | 'read';
+  replyToId?: string;
+  replyToText?: string;
+  isEdited?: boolean;
+  isDeleted?: boolean;
+  deletedForMe?: string[];
   createdAt: unknown;
 }
 
@@ -437,6 +451,27 @@ export async function deletePostById(postId: string) {
   await deleteDoc(doc(db, 'posts', postId));
 }
 
+export async function toggleSavePost(
+  uid: string,
+  postId: string,
+  isCurrentlySaved: boolean
+): Promise<boolean> {
+  await updateDoc(doc(db, 'users', uid), {
+    savedPosts: isCurrentlySaved ? arrayRemove(postId) : arrayUnion(postId),
+  });
+  return !isCurrentlySaved;
+}
+
+export async function fetchPostsByIds(postIds: string[]): Promise<Post[]> {
+  if (!postIds.length) return [];
+  const results = await Promise.all(
+    postIds.slice(0, 30).map((pid) => fetchPostById(pid))
+  );
+  return (results.filter(Boolean) as Post[]).sort(
+    (a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)
+  );
+}
+
 // -------------------- JOBS --------------------
 
 export async function fetchJobs(): Promise<JobListing[]> {
@@ -665,12 +700,38 @@ export async function sendChatMessage(params: {
   recipientId?: string;
   text: string;
   imageUri?: string;
+  audioUri?: string;
+  documentUri?: string;
+  documentName?: string;
+  documentMime?: string;
+  replyToId?: string;
+  replyToText?: string;
 }) {
   let mediaUrl: string | undefined;
-  let type: 'text' | 'image' = 'text';
+  let type: 'text' | 'image' | 'audio' | 'document' = 'text';
   if (params.imageUri) {
     mediaUrl = await uploadMediaToCloudinary(params.imageUri, 'messages', 'image', params.chatId);
     type = 'image';
+  } else if (params.audioUri) {
+    mediaUrl = await uploadMediaToCloudinary(
+      params.audioUri,
+      'messages',
+      'auto',
+      params.chatId,
+      `voice_${Date.now()}.m4a`,
+      'audio/mp4'
+    );
+    type = 'audio';
+  } else if (params.documentUri) {
+    mediaUrl = await uploadMediaToCloudinary(
+      params.documentUri,
+      'messages',
+      'auto',
+      params.chatId,
+      params.documentName,
+      params.documentMime
+    );
+    type = 'document';
   }
   const cleanText = params.text.trim();
   await addDoc(collection(db, `chats/${params.chatId}/messages`), {
@@ -679,14 +740,26 @@ export async function sendChatMessage(params: {
     text: cleanText,
     type,
     ...(mediaUrl ? { mediaUrl } : {}),
+    ...(params.documentName ? { documentName: params.documentName } : {}),
+    ...(params.replyToId ? { replyToId: params.replyToId } : {}),
+    ...(params.replyToText ? { replyToText: params.replyToText } : {}),
     createdAt: serverTimestamp(),
     status: 'sent',
   });
 
-  const preview = type === 'image' ? '📷 Photo' : cleanText.slice(0, 80);
+  const preview =
+    type === 'image'
+      ? '📷 Photo'
+      : type === 'audio'
+        ? '🎤 Voice note'
+        : type === 'document'
+          ? `📎 ${params.documentName || 'Document'}`
+          : cleanText.slice(0, 80);
+
   await updateDoc(doc(db, 'chats', params.chatId), {
     lastMessage: preview,
     lastMessageTime: serverTimestamp(),
+    deletedFor: arrayRemove(params.sender.uid, ...(params.recipientId ? [params.recipientId] : [])),
     ...(params.recipientId ? { [`unreadCount.${params.recipientId}`]: increment(1) } : {}),
   }).catch(() => {});
 
@@ -710,6 +783,109 @@ export async function sendChatMessage(params: {
       url: `/messages?chatId=${params.chatId}`,
     });
   }
+}
+
+export async function toggleArchiveChat(chatId: string, uid: string, archive: boolean) {
+  await updateDoc(doc(db, 'chats', chatId), {
+    archivedFor: archive ? arrayUnion(uid) : arrayRemove(uid),
+  });
+}
+
+export async function deleteChatForUser(chatId: string, uid: string) {
+  await updateDoc(doc(db, 'chats', chatId), {
+    deletedFor: arrayUnion(uid),
+    [`unreadCount.${uid}`]: 0,
+  });
+}
+
+export async function markChatMessagesRead(chatId: string, currentUid: string, msgs: ChatMessage[]) {
+  const unreadIncoming = msgs.filter((m) => m.senderId !== currentUid && m.status !== 'read');
+  if (unreadIncoming.length > 0) {
+    await Promise.all(
+      unreadIncoming.slice(-25).map((m) =>
+        updateDoc(doc(db, `chats/${chatId}/messages`, m.id), { status: 'read' }).catch(() => {})
+      )
+    );
+  }
+  await updateDoc(doc(db, 'chats', chatId), { [`unreadCount.${currentUid}`]: 0 }).catch(() => {});
+}
+
+export async function editChatMessage(chatId: string, messageId: string, newText: string) {
+  await updateDoc(doc(db, `chats/${chatId}/messages`, messageId), {
+    text: newText.trim(),
+    isEdited: true,
+  });
+}
+
+export async function deleteChatMessageForMe(chatId: string, messageId: string, uid: string) {
+  await updateDoc(doc(db, `chats/${chatId}/messages`, messageId), {
+    deletedForMe: arrayUnion(uid),
+  });
+}
+
+export async function deleteChatMessageForEveryone(chatId: string, messageId: string) {
+  await updateDoc(doc(db, `chats/${chatId}/messages`, messageId), {
+    text: 'This message was deleted',
+    mediaUrl: '',
+    isDeleted: true,
+  });
+}
+
+export async function createCommunity(params: {
+  name: string;
+  description: string;
+  category: string;
+  creatorUid: string;
+}): Promise<Community> {
+  const ref = doc(collection(db, 'communities'));
+  const data = {
+    name: params.name.trim(),
+    description: params.description.trim(),
+    category: params.category.trim() || 'General',
+    members: [params.creatorUid],
+    membersCount: 1,
+    createdBy: params.creatorUid,
+    lastMessage: 'Community created — say hello!',
+    lastMessageTime: serverTimestamp(),
+  };
+  await setDoc(ref, data);
+  return { id: ref.id, ...data };
+}
+
+export async function fetchLeaderboardUsers(): Promise<UserProfile[]> {
+  try {
+    const q = query(collection(db, 'users'), orderBy('stardomXP', 'desc'), limit(25));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ uid: d.id, ...d.data() }) as UserProfile);
+  } catch {
+    const all = await fetchAllUsers();
+    return all
+      .filter((u) => !u.isBanned)
+      .sort((a, b) => Number(b.stardomXP || 0) - Number(a.stardomXP || 0))
+      .slice(0, 25);
+  }
+}
+
+export async function fetchReferredUsers(uid: string, username?: string): Promise<UserProfile[]> {
+  try {
+    const [byUid, byCode] = await Promise.all([
+      getDocs(query(collection(db, 'users'), where('referredBy', '==', uid))).catch(() => null),
+      username
+        ? getDocs(query(collection(db, 'users'), where('referralCodeUsed', '==', username.toLowerCase()))).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const map = new Map<string, UserProfile>();
+    byUid?.forEach((d) => map.set(d.id, { uid: d.id, ...d.data() } as UserProfile));
+    byCode?.forEach((d) => map.set(d.id, { uid: d.id, ...d.data() } as UserProfile));
+    return Array.from(map.values());
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCompanies(): Promise<UserProfile[]> {
+  const all = await fetchAllUsers();
+  return all.filter((u) => u.accountType === 'employer' && !u.isBanned);
 }
 
 export async function fetchCommunities(): Promise<Community[]> {

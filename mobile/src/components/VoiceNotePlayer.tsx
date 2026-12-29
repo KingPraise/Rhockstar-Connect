@@ -6,9 +6,13 @@ import { colors } from '../theme/colors';
 export function VoiceNotePlayer({
   url,
   prompt,
+  compact = false,
+  isMine = false,
 }: {
   url: string;
   prompt?: string;
+  compact?: boolean;
+  isMine?: boolean;
 }) {
   const player = useAudioPlayer({ uri: url }, { updateInterval: 250 });
   const status = useAudioPlayerStatus(player);
@@ -29,16 +33,42 @@ export function VoiceNotePlayer({
     }
   };
 
+  if (compact) {
+    return (
+      <View style={styles.compactRow}>
+        <Pressable
+          style={[
+            styles.compactPlay,
+            { backgroundColor: isMine ? 'rgba(255,255,255,0.22)' : colors.brand },
+          ]}
+          onPress={toggle}
+        >
+          <Ionicons name={playing ? 'pause' : 'play'} size={15} color={colors.white} />
+        </Pressable>
+        <View style={styles.compactTrack}>
+          <View
+            style={[
+              styles.fill,
+              {
+                width: `${Math.round(progress * 100)}%`,
+                backgroundColor: isMine ? colors.white : colors.cyan,
+              },
+            ]}
+          />
+        </View>
+        <Text style={[styles.compactTime, isMine && { color: 'rgba(255,255,255,0.88)' }]}>
+          {duration > 0 ? `${Math.round(currentTime)}s/${Math.round(duration)}s` : 'Audio'}
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.box}>
       {Boolean(prompt) && <Text style={styles.prompt}>{prompt}</Text>}
       <View style={styles.row}>
         <Pressable style={styles.playBtn} onPress={toggle}>
-          <Ionicons
-            name={playing ? 'pause' : 'play'}
-            size={18}
-            color={colors.white}
-          />
+          <Ionicons name={playing ? 'pause' : 'play'} size={18} color={colors.white} />
         </Pressable>
 
         <View style={styles.track}>
@@ -97,6 +127,33 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     minWidth: 50,
+    textAlign: 'right',
+  },
+  compactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 185,
+  },
+  compactPlay: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    overflow: 'hidden',
+  },
+  compactTime: {
+    color: colors.textSecondary,
+    fontSize: 10.5,
+    fontWeight: '700',
+    minWidth: 36,
     textAlign: 'right',
   },
 });
