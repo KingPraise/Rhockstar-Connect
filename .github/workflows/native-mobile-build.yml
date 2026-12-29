@@ -30,7 +30,7 @@ jobs:
           java-version: '17'
 
       - name: Install mobile dependencies
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: TypeScript Check
         run: npx tsc --noEmit
