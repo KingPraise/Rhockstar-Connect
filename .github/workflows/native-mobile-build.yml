@@ -47,6 +47,7 @@ jobs:
 
       - name: Generate native Android project (Expo Prebuild)
         env:
+          CI: '1'
           EXPO_PUBLIC_API_BASE_URL: https://rhockstarconnect.com
           EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
           EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN }}
@@ -57,18 +58,17 @@ jobs:
           EXPO_PUBLIC_FIREBASE_DATABASE_URL: ${{ secrets.EXPO_PUBLIC_FIREBASE_DATABASE_URL }}
           EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME: ${{ secrets.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME }}
           EXPO_PUBLIC_CLOUDINARY_API_KEY: ${{ secrets.EXPO_PUBLIC_CLOUDINARY_API_KEY }}
-        run: npx expo prebuild --platform android --non-interactive --no-install
+        run: npx expo prebuild --platform android --no-install
 
       - name: Enable ProGuard / R8 shrinking for release builds
         if: ${{ inputs.build_type != 'debug-apk' }}
         run: |
-          echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
-          echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
+          printf '\nandroid.enableMinifyInReleaseBuilds=true\nandroid.enableShrinkResourcesInReleaseBuilds=true\n' >> android/gradle.properties
           if [ "${{ inputs.build_type }}" = "release-apk-arm64" ] || [ -z "${{ inputs.build_type }}" ]; then
             if grep -q '^reactNativeArchitectures=' android/gradle.properties; then
               sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
             else
-              echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
+              printf '\nreactNativeArchitectures=arm64-v8a\n' >> android/gradle.properties
             fi
           fi
 
