@@ -59,6 +59,12 @@ export default function ProfileScreen() {
       onPress: () => router.push('/edit-profile'),
     },
     {
+      label: 'Network & Suggested Members',
+      icon: 'people-outline' as const,
+      color: colors.emerald,
+      onPress: () => router.push('/network'),
+    },
+    {
       label: 'Dating Profile & Location',
       icon: 'heart-outline' as const,
       color: colors.rose,
@@ -116,7 +122,7 @@ export default function ProfileScreen() {
           </Pressable>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
           <Text style={styles.name}>{profile.fullName}</Text>
           {(profile.subscriptionTier === 'pro' || profile.subscriptionTier === 'elite') && (
             <Ionicons
@@ -125,6 +131,35 @@ export default function ProfileScreen() {
               color={profile.subscriptionTier === 'elite' ? colors.amber : colors.cyan}
             />
           )}
+          <View
+            style={{
+              paddingHorizontal: 8,
+              paddingVertical: 2,
+              borderRadius: 999,
+              backgroundColor:
+                profile.subscriptionTier === 'elite'
+                  ? colors.amberSoft
+                  : profile.subscriptionTier === 'pro'
+                    ? colors.cyanSoft
+                    : 'rgba(255,255,255,0.08)',
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 10,
+                fontWeight: '800',
+                color:
+                  profile.subscriptionTier === 'elite'
+                    ? colors.amber
+                    : profile.subscriptionTier === 'pro'
+                      ? colors.cyan
+                      : colors.textMuted,
+                textTransform: 'uppercase',
+              }}
+            >
+              {profile.subscriptionTier || 'Free'} Plan
+            </Text>
+          </View>
         </View>
         <Text style={styles.handle}>@{profile.username}</Text>
 

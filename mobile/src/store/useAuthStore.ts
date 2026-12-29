@@ -33,6 +33,7 @@ export interface UserProfile {
   datingPhotos?: string[];
   datingPrompts?: Array<{ prompt: string; answer: string }>;
   datingVoiceIntro?: string;
+  datingIcebreaker?: { prompt: string; audioUrl: string; duration?: number };
   datingIncognito?: boolean;
   role?: 'admin' | 'user';
   accountType?: 'standard' | 'employer';

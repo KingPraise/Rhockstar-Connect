@@ -129,7 +129,14 @@
         }
       ],
       "@react-native-community/datetimepicker",
-      "expo-image"
+      "expo-image",
+      "expo-video",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Rhockstar Connect to record 15-second voice Vibe Checks."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false

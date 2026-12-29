@@ -17,10 +17,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { createNativePost, createNotification } from '../src/lib/services';
-import { useAuthStore } from '../src/store/useAuthStore';
+import { createNativePost, createNotification, fetchAllUsers } from '../src/lib/services';
+import { useAuthStore, type UserProfile } from '../src/store/useAuthStore';
 import { Avatar } from '../src/components/Avatar';
 import { GradientButton } from '../src/components/GradientButton';
+import { VideoPostPlayer } from '../src/components/VideoPostPlayer';
 import { colors } from '../src/theme/colors';
 
 const DRAFT_KEY = 'rhockstar_mobile_post_draft';
@@ -30,10 +31,13 @@ export default function ComposerScreen() {
   const { profile } = useAuthStore();
   const [content, setContent] = useState('');
   const [images, setImages] = useState<string[]>([]);
+  const [videoUri, setVideoUri] = useState<string | null>(null);
   const [showPoll, setShowPoll] = useState(false);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState(['', '']);
   const [posting, setPosting] = useState(false);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
 
   useEffect(() => {
     void AsyncStorage.getItem(DRAFT_KEY).then((val) => {
@@ -48,6 +52,54 @@ export default function ComposerScreen() {
       void AsyncStorage.removeItem(DRAFT_KEY);
     }
   }, [content]);
+
+  const handleTextChange = (val: string) => {
+    setContent(val);
+    const match = val.match(/(^|\s)@([a-zA-Z0-9_]*)$/);
+    if (match) {
+      setMentionQuery(match[2].toLowerCase());
+      if (allUsers.length === 0) {
+        void fetchAllUsers().then(setAllUsers);
+      }
+    } else {
+      setMentionQuery(null);
+    }
+  };
+
+  const insertMention = (user: UserProfile) => {
+    const updated = content.replace(/@([a-zA-Z0-9_]*)$/, `@${user.username} `);
+    setContent(updated);
+    setMentionQuery(null);
+  };
+
+  const mentionResults =
+    mentionQuery === null
+      ? []
+      : allUsers
+          .filter(
+            (u) =>
+              u.uid !== profile?.uid &&
+              u.username &&
+              (u.username.toLowerCase().includes(mentionQuery) ||
+                u.fullName?.toLowerCase().includes(mentionQuery))
+          )
+          .slice(0, 5);
+
+  const pickVideo = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Permission Needed', 'Please allow gallery access to select videos.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      quality: 0.7,
+    });
+    if (!result.canceled && result.assets[0]?.uri) {
+      setImages([]);
+      setVideoUri(result.assets[0].uri);
+    }
+  };
 
   const pickImages = async () => {
     const remaining = 4 - images.length;
@@ -67,13 +119,14 @@ export default function ComposerScreen() {
       quality: 0.8,
     });
     if (!result.canceled && result.assets.length > 0) {
+      setVideoUri(null);
       setImages((prev) => [...prev, ...result.assets.map((a) => a.uri)].slice(0, 4));
     }
   };
 
   const handlePublish = async () => {
     if (!profile) return;
-    if (!content.trim() && images.length === 0 && !pollQ.trim()) return;
+    if (!content.trim() && images.length === 0 && !videoUri && !pollQ.trim()) return;
 
     let poll = null;
     if (showPoll && pollQ.trim()) {
@@ -91,19 +144,28 @@ export default function ComposerScreen() {
 
     const draftText = content;
     const draftImgs = [...images];
+    const draftVideo = videoUri;
 
-    // Background publish when images are attached so users never wait on slow networks!
-    if (draftImgs.length > 0) {
+    // Background publish when images or video are attached so users never wait on slow networks!
+    if (draftImgs.length > 0 || draftVideo) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       await AsyncStorage.removeItem(DRAFT_KEY);
       router.back();
-      void createNativePost({ profile, content: draftText, imageUris: draftImgs, poll }).then((res) => {
+      void createNativePost({
+        profile,
+        content: draftText,
+        imageUris: draftImgs.length > 0 ? draftImgs : undefined,
+        videoUri: draftVideo,
+        poll,
+      }).then((res) => {
         if (res.success && res.postId) {
           void createNotification({
             userId: profile.uid,
             type: 'mention',
             title: 'Post Published',
-            message: 'Your post and photos are now live on the feed.',
+            message: draftVideo
+              ? 'Your video post finished uploading and is now live!'
+              : 'Your post and photos are now live on the feed.',
             targetId: res.postId,
             link: `/feed?postId=${res.postId}#post-${res.postId}`,
           });
@@ -135,7 +197,7 @@ export default function ComposerScreen() {
           title="Post"
           onPress={handlePublish}
           loading={posting}
-          disabled={!content.trim() && images.length === 0 && !pollQ.trim()}
+          disabled={!content.trim() && images.length === 0 && !videoUri && !pollQ.trim()}
           style={{ borderRadius: 12, paddingHorizontal: 0 }}
         />
       </View>
@@ -155,14 +217,45 @@ export default function ComposerScreen() {
 
           <TextInput
             style={styles.textarea}
-            placeholder="What's on your mind? Share a story, opportunity, or update..."
+            placeholder="What's on your mind? Type @ to mention someone..."
             placeholderTextColor={colors.textDim}
             value={content}
-            onChangeText={setContent}
+            onChangeText={handleTextChange}
             multiline
             autoFocus
             textAlignVertical="top"
           />
+
+          {/* @Mention Autocomplete */}
+          {mentionResults.length > 0 && (
+            <View style={styles.mentionBox}>
+              {mentionResults.map((u) => (
+                <Pressable
+                  key={u.uid}
+                  style={styles.mentionRow}
+                  onPress={() => insertMention(u)}
+                >
+                  <Avatar uri={u.avatar} name={u.fullName} size={32} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.white, fontSize: 13.5, fontWeight: '700' }}>
+                      {u.fullName}
+                    </Text>
+                    <Text style={{ color: colors.cyan, fontSize: 12 }}>@{u.username}</Text>
+                  </View>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {/* Video Preview */}
+          {videoUri && (
+            <View style={styles.videoBox}>
+              <VideoPostPlayer url={videoUri} />
+              <Pressable style={styles.removeImg} onPress={() => setVideoUri(null)}>
+                <Ionicons name="close" size={14} color={colors.white} />
+              </Pressable>
+            </View>
+          )}
 
           {images.length > 0 && (
             <View style={styles.imgGrid}>
@@ -217,6 +310,10 @@ export default function ComposerScreen() {
           <Pressable style={styles.toolBtn} onPress={pickImages}>
             <Ionicons name="images-outline" size={20} color={colors.emerald} />
             <Text style={styles.toolText}>Photos ({images.length}/4)</Text>
+          </Pressable>
+          <Pressable style={styles.toolBtn} onPress={pickVideo}>
+            <Ionicons name="videocam-outline" size={20} color={colors.brandBright} />
+            <Text style={styles.toolText}>{videoUri ? 'Video ✓' : 'Video'}</Text>
           </Pressable>
           <Pressable style={styles.toolBtn} onPress={() => setShowPoll(!showPoll)}>
             <Ionicons name="bar-chart-outline" size={20} color={colors.amber} />
@@ -304,4 +401,25 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   toolText: { color: colors.textSecondary, fontSize: 13, fontWeight: '700' },
+  mentionBox: {
+    backgroundColor: colors.card,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.borderBrand,
+    overflow: 'hidden',
+  },
+  mentionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  videoBox: {
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
 });

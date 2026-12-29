@@ -21,12 +21,15 @@ import {
   voteOnPoll,
   type Post,
 } from '../lib/services';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import { useAuthStore } from '../store/useAuthStore';
 import { timeAgo } from '../lib/age';
 import { colors } from '../theme/colors';
 import { Avatar } from './Avatar';
 import { ImageViewerModal } from './ImageViewerModal';
 import { ReportModal } from './ReportModal';
+import { VideoPostPlayer } from './VideoPostPlayer';
 
 const CARD_MEDIA_W = Dimensions.get('window').width - 28;
 
@@ -111,6 +114,44 @@ export function PostCard({
     ]);
   };
 
+  const openMentionedProfile = async (rawHandle: string) => {
+    const clean = rawHandle.replace(/^@/, '').toLowerCase();
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'users'), where('username', '==', clean), limit(1))
+      );
+      if (!snap.empty) {
+        router.push(`/user/${snap.docs[0].id}`);
+      } else {
+        Alert.alert('Not Found', `Could not find @${clean}.`);
+      }
+    } catch {
+      Alert.alert('Error', `Could not open @${clean}.`);
+    }
+  };
+
+  const renderContentWithMentions = (text: string) => {
+    const parts = text.split(/(@[a-zA-Z0-9_]+)/g);
+    return (
+      <Text style={styles.content}>
+        {parts.map((part, idx) => {
+          if (/^@[a-zA-Z0-9_]+$/.test(part)) {
+            return (
+              <Text
+                key={`${part}-${idx}`}
+                style={{ color: colors.cyan, fontWeight: '700' }}
+                onPress={() => void openMentionedProfile(part)}
+              >
+                {part}
+              </Text>
+            );
+          }
+          return part;
+        })}
+      </Text>
+    );
+  };
+
   const tier = post.user?.subscriptionTier;
 
   return (
@@ -149,11 +190,18 @@ export function PostCard({
         </Pressable>
       </View>
 
-      {/* Body text */}
+      {/* Body text with clickable @mentions */}
       {Boolean(post.content?.trim()) && (
         <Pressable onPress={() => router.push(`/post/${post.id}`)}>
-          <Text style={styles.content}>{post.content}</Text>
+          {renderContentWithMentions(post.content)}
         </Pressable>
+      )}
+
+      {/* Video Attachment */}
+      {Boolean(post.videoUrl) && (
+        <View style={styles.mediaWrap}>
+          <VideoPostPlayer url={post.videoUrl!} />
+        </View>
       )}
 
       {/* Poll */}

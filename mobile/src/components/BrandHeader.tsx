@@ -53,6 +53,14 @@ export function BrandHeader({
         </Pressable>
 
         <View style={styles.actions}>
+          <Pressable
+            style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+            onPress={() => tap(() => router.push('/search'))}
+            accessibilityLabel="Search"
+          >
+            <Ionicons name="search-outline" size={18} color={colors.textSecondary} />
+          </Pressable>
+
           {showCreate && (
             <Pressable
               style={({ pressed }) => [styles.createBtn, pressed && styles.pressed]}

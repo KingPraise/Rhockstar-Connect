@@ -1,7 +1,17 @@
-name: Build Native React Native App (Android APK)
+name: Build Native React Native App (Android APK / AAB)
 
 on:
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build output (release-apk-arm64 is compressed ~35-55MB for phones!)'
+        required: true
+        type: choice
+        default: 'release-apk-arm64'
+        options:
+          - release-apk-arm64
+          - debug-apk
+          - release-aab
   push:
     tags:
       - 'native-v*'
@@ -49,7 +59,27 @@ jobs:
           EXPO_PUBLIC_CLOUDINARY_API_KEY: ${{ secrets.EXPO_PUBLIC_CLOUDINARY_API_KEY }}
         run: npx expo prebuild --platform android --non-interactive --no-install
 
-      - name: Build Android Debug APK
+      - name: Enable ProGuard / R8 shrinking for release builds
+        if: ${{ inputs.build_type != 'debug-apk' }}
+        run: |
+          echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
+          echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
+          if [ "${{ inputs.build_type }}" = "release-apk-arm64" ] || [ -z "${{ inputs.build_type }}" ]; then
+            if grep -q '^reactNativeArchitectures=' android/gradle.properties; then
+              sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
+            else
+              echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
+            fi
+          fi
+
+      - name: Configure optional release keystore signing
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+
+      - name: Build Android Output
         env:
           EXPO_PUBLIC_API_BASE_URL: https://rhockstarconnect.com
           EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
@@ -61,13 +91,37 @@ jobs:
           EXPO_PUBLIC_FIREBASE_DATABASE_URL: ${{ secrets.EXPO_PUBLIC_FIREBASE_DATABASE_URL }}
           EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME: ${{ secrets.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME }}
           EXPO_PUBLIC_CLOUDINARY_API_KEY: ${{ secrets.EXPO_PUBLIC_CLOUDINARY_API_KEY }}
+          MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          if [ "${{ inputs.build_type }}" = "debug-apk" ]; then
+            ./gradlew assembleDebug
+          elif [ "${{ inputs.build_type }}" = "release-aab" ]; then
+            ./gradlew bundleRelease
+          else
+            ./gradlew assembleRelease
+          fi
 
-      - name: Upload Native Android APK
+      - name: Upload Debug APK
+        if: ${{ inputs.build_type == 'debug-apk' }}
         uses: actions/upload-artifact@v4
         with:
-          name: rhockstar-native-android-apk
+          name: rhockstar-native-android-debug-apk
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Compressed Release APK (arm64)
+        if: ${{ inputs.build_type == 'release-apk-arm64' || inputs.build_type == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rhockstar-native-android-release-arm64-apk
+          path: mobile/android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload Play Store Release AAB
+        if: ${{ inputs.build_type == 'release-aab' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rhockstar-native-android-playstore-aab
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab

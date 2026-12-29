@@ -34,6 +34,7 @@ import { Avatar } from '../../src/components/Avatar';
 import { GradientButton } from '../../src/components/GradientButton';
 import { ReportModal } from '../../src/components/ReportModal';
 import { SkeletonBox } from '../../src/components/Skeleton';
+import { VoiceNotePlayer } from '../../src/components/VoiceNotePlayer';
 import { colors, gradients } from '../../src/theme/colors';
 
 const { width: W } = Dimensions.get('window');
@@ -484,6 +485,12 @@ export default function DatingScreen() {
                 )}
                 {Boolean(inspecting.bio) && (
                   <Text style={styles.inspBio}>{inspecting.bio}</Text>
+                )}
+                {(inspecting.datingIcebreaker?.audioUrl || inspecting.datingVoiceIntro) && (
+                  <VoiceNotePlayer
+                    url={inspecting.datingIcebreaker?.audioUrl || inspecting.datingVoiceIntro!}
+                    prompt={inspecting.datingIcebreaker?.prompt || 'Voice Vibe Check'}
+                  />
                 )}
                 {inspecting.datingInterests && inspecting.datingInterests.length > 0 && (
                   <View style={styles.chips}>

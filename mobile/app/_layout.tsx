@@ -128,6 +128,8 @@ export default function RootLayout() {
             <Stack.Screen name="community/[id]" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="user/[uid]" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="notifications" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="search" options={{ animation: 'fade' }} />
+            <Stack.Screen name="network" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="dating-setup" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="edit-profile" options={{ animation: 'slide_from_bottom' }} />

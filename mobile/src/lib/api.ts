@@ -17,8 +17,8 @@ export async function getAuthHeader(): Promise<Record<string, string>> {
 
 export async function uploadMediaToCloudinary(
   uri: string,
-  folder: 'posts' | 'avatars' | 'covers' | 'dating_photos' | 'messages',
-  resourceType: 'image' | 'video' = 'image',
+  folder: 'posts' | 'avatars' | 'covers' | 'dating_photos' | 'dating_voice' | 'messages',
+  resourceType: 'image' | 'video' | 'auto' = 'image',
   chatId?: string
 ): Promise<string> {
   const headers = await getAuthHeader();
@@ -53,13 +53,19 @@ export async function uploadMediaToCloudinary(
   }
 
   // 2. Upload file directly from native device URI to Cloudinary
-  const filename = uri.split('/').pop() || (resourceType === 'video' ? 'video.mp4' : 'photo.jpg');
+  const filename =
+    uri.split('/').pop() ||
+    (resourceType === 'video' ? 'video.mp4' : resourceType === 'auto' ? 'voice.m4a' : 'photo.jpg');
   const match = /\.(\w+)$/.exec(filename);
-  const ext = match ? match[1].toLowerCase() : resourceType === 'video' ? 'mp4' : 'jpg';
+  const ext = match ? match[1].toLowerCase() : resourceType === 'video' ? 'mp4' : resourceType === 'auto' ? 'm4a' : 'jpg';
   const mimeType =
     resourceType === 'video'
       ? `video/${ext === 'mov' ? 'quicktime' : ext}`
-      : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+      : resourceType === 'auto'
+        ? ext === 'm4a'
+          ? 'audio/mp4'
+          : `audio/${ext}`
+        : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
 
   const formData = new FormData();
   formData.append('file', { uri, name: filename, type: mimeType } as unknown as Blob);

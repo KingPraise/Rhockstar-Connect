@@ -294,6 +294,47 @@ export async function createNativePost(params: {
       comments: [],
     });
 
+    // Notify @mentioned users in background (non-blocking)
+    const mentionMatches = Array.from(
+      new Set(
+        (params.content.match(/@([a-zA-Z0-9_]+)/g) || []).map((m) =>
+          m.slice(1).toLowerCase()
+        )
+      )
+    );
+    if (mentionMatches.length > 0) {
+      void fetchAllUsers().then((all) => {
+        all
+          .filter(
+            (u) =>
+              u.uid !== params.profile.uid &&
+              u.username &&
+              mentionMatches.includes(u.username.toLowerCase())
+          )
+          .slice(0, 6)
+          .forEach((target) => {
+            void createNotification({
+              userId: target.uid,
+              type: 'mention',
+              title: 'You were mentioned',
+              message: `${params.profile.fullName} mentioned you in a post.`,
+              targetId: postRef.id,
+              link: `/feed?postId=${postRef.id}#post-${postRef.id}`,
+              senderId: params.profile.uid,
+              senderName: params.profile.fullName,
+              senderAvatar: params.profile.avatar || '',
+            });
+            void dispatchPushNotification({
+              userId: target.uid,
+              title: 'New Mention',
+              body: `${params.profile.fullName} mentioned you in a post.`,
+              icon: params.profile.avatar || undefined,
+              url: `/feed?postId=${postRef.id}#post-${postRef.id}`,
+            });
+          });
+      });
+    }
+
     void updateDoc(doc(db, 'users', params.profile.uid), {
       'stats.posts': increment(1),
     }).catch(() => {});
@@ -785,4 +826,99 @@ export async function unblockUser(currentUid: string, targetUid: string) {
   await updateDoc(doc(db, 'users', currentUid), {
     blockedUsers: arrayRemove(targetUid),
   });
+}
+
+// -------------------- CONNECTIONS / NETWORK --------------------
+
+export interface ConnectionRecord {
+  id: string;
+  fromUserId: string;
+  toUserId: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt?: unknown;
+}
+
+export async function fetchUserConnections(uid: string): Promise<ConnectionRecord[]> {
+  try {
+    const [fromSnap, toSnap] = await Promise.all([
+      getDocs(query(collection(db, 'connections'), where('fromUserId', '==', uid))),
+      getDocs(query(collection(db, 'connections'), where('toUserId', '==', uid))),
+    ]);
+    const map = new Map<string, ConnectionRecord>();
+    fromSnap.forEach((d) => map.set(d.id, { id: d.id, ...d.data() } as ConnectionRecord));
+    toSnap.forEach((d) => map.set(d.id, { id: d.id, ...d.data() } as ConnectionRecord));
+    return Array.from(map.values());
+  } catch {
+    return [];
+  }
+}
+
+export async function sendConnectionRequest(sender: UserProfile, toUserId: string) {
+  const existing = await fetchUserConnections(sender.uid);
+  const found = existing.find(
+    (c) =>
+      (c.fromUserId === sender.uid && c.toUserId === toUserId) ||
+      (c.fromUserId === toUserId && c.toUserId === sender.uid)
+  );
+  if (found) return { success: false, error: 'Connection request already exists.' };
+  await addDoc(collection(db, 'connections'), {
+    fromUserId: sender.uid,
+    toUserId,
+    status: 'pending',
+    createdAt: serverTimestamp(),
+  });
+  void createNotification({
+    userId: toUserId,
+    type: 'connection',
+    title: 'New Connection Request',
+    message: `${sender.fullName} sent you a connection request.`,
+    link: `/network?tab=invitations&highlight=${encodeURIComponent(sender.uid)}`,
+    targetId: sender.uid,
+    senderId: sender.uid,
+    senderName: sender.fullName,
+    senderAvatar: sender.avatar || '',
+  });
+  void dispatchPushNotification({
+    userId: toUserId,
+    title: 'New Connection Request',
+    body: `${sender.fullName} wants to connect with you.`,
+    icon: sender.avatar || undefined,
+    url: `/network?tab=invitations&highlight=${encodeURIComponent(sender.uid)}`,
+  });
+  return { success: true };
+}
+
+export async function acceptConnectionRequest(
+  connId: string,
+  accepter: UserProfile,
+  fromUserId: string
+) {
+  await updateDoc(doc(db, 'connections', connId), { status: 'accepted' });
+  void updateDoc(doc(db, 'users', accepter.uid), {
+    'stats.connections': increment(1),
+  }).catch(() => {});
+  void updateDoc(doc(db, 'users', fromUserId), {
+    'stats.connections': increment(1),
+  }).catch(() => {});
+  void createNotification({
+    userId: fromUserId,
+    type: 'connection',
+    title: 'Connection Accepted!',
+    message: `${accepter.fullName} accepted your connection request.`,
+    link: `/profile?uid=${accepter.uid}`,
+    senderId: accepter.uid,
+    senderName: accepter.fullName,
+    senderAvatar: accepter.avatar || '',
+  });
+  void dispatchPushNotification({
+    userId: fromUserId,
+    title: 'Connection Accepted!',
+    body: `${accepter.fullName} accepted your connection request.`,
+    icon: accepter.avatar || undefined,
+    url: `/profile?uid=${accepter.uid}`,
+  });
+}
+
+export async function declineConnectionRequest(connId: string) {
+  await deleteDoc(doc(db, 'connections', connId));
 }

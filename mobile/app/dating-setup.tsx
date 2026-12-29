@@ -10,6 +10,11 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,9 +23,16 @@ import { uploadMediaToCloudinary } from '../src/lib/api';
 import { updateUserProfile } from '../src/lib/services';
 import { useAuthStore } from '../src/store/useAuthStore';
 import { GradientButton } from '../src/components/GradientButton';
+import { VoiceNotePlayer } from '../src/components/VoiceNotePlayer';
 import { colors, gradients } from '../src/theme/colors';
 
 const GOALS = ['Long-term relationship', 'Casual dating', 'New friends', 'Networking'];
+const VIBE_PROMPTS = [
+  'Hot take on love',
+  'My weekend vibe in 15 seconds',
+  'Green flags I always look for',
+  'Say hi & introduce your energy',
+];
 
 export default function DatingSetupScreen() {
   const insets = useSafeAreaInsets();
@@ -32,7 +44,13 @@ export default function DatingSetupScreen() {
   const [interests, setInterests] = useState('');
   const [existingPhotos, setExistingPhotos] = useState<string[]>([]);
   const [newPhotos, setNewPhotos] = useState<string[]>([]);
+  const [vibePrompt, setVibePrompt] = useState(VIBE_PROMPTS[0]);
+  const [existingVoiceUrl, setExistingVoiceUrl] = useState<string | null>(null);
+  const [recordedVoiceUri, setRecordedVoiceUri] = useState<string | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   useEffect(() => {
     if (!profile) return;
@@ -40,11 +58,38 @@ export default function DatingSetupScreen() {
     setGoal(profile.datingGoals || GOALS[0]);
     setInterests((profile.datingInterests || []).join(', '));
     setExistingPhotos(profile.datingPhotos || []);
+    setExistingVoiceUrl(profile.datingIcebreaker?.audioUrl || profile.datingVoiceIntro || null);
+    if (profile.datingIcebreaker?.prompt) setVibePrompt(profile.datingIcebreaker.prompt);
     if (typeof profile.location === 'object' && profile.location) {
       setStateRes(profile.location.state || '');
       setCityRes(profile.location.city || '');
     }
   }, [profile?.uid]);
+
+  const toggleRecording = async () => {
+    if (isRecording) {
+      try {
+        await recorder.stop();
+        if (recorder.uri) setRecordedVoiceUri(recorder.uri);
+      } finally {
+        setIsRecording(false);
+      }
+      return;
+    }
+
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Microphone Needed', 'Please allow microphone access to record a 15s Vibe Check.');
+      return;
+    }
+    try {
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setIsRecording(true);
+    } catch {
+      Alert.alert('Recording Error', 'Could not start recording.');
+    }
+  };
 
   const pickPhoto = async () => {
     if (existingPhotos.length + newPhotos.length >= 4) {
@@ -73,12 +118,26 @@ export default function DatingSetupScreen() {
       const uploaded = await Promise.all(
         newPhotos.map((uri) => uploadMediaToCloudinary(uri, 'dating_photos', 'image'))
       );
+      let finalVoiceUrl = existingVoiceUrl;
+      if (recordedVoiceUri) {
+        finalVoiceUrl = await uploadMediaToCloudinary(recordedVoiceUri, 'dating_voice', 'auto');
+      }
       const datingPhotos = [...existingPhotos, ...uploaded];
       const updates = {
         datingActive,
         datingGoals: goal,
         datingInterests: interests.split(',').map((s) => s.trim()).filter(Boolean),
         datingPhotos,
+        ...(finalVoiceUrl
+          ? {
+              datingVoiceIntro: finalVoiceUrl,
+              datingIcebreaker: {
+                prompt: vibePrompt,
+                audioUrl: finalVoiceUrl,
+                duration: 15,
+              },
+            }
+          : {}),
         location: {
           state: stateRes.trim(),
           city: cityRes.trim(),
@@ -176,6 +235,48 @@ export default function DatingSetupScreen() {
           onChangeText={setInterests}
           multiline
         />
+
+        <Text style={styles.section}>15s Voice Vibe Check</Text>
+        <View style={styles.card}>
+          <View style={[styles.goalsRow, { marginBottom: 10 }]}>
+            {VIBE_PROMPTS.map((vp) => (
+              <Pressable
+                key={vp}
+                onPress={() => setVibePrompt(vp)}
+                style={[styles.goalPill, vibePrompt === vp && styles.goalActive]}
+              >
+                <Text style={[styles.goalText, vibePrompt === vp && { color: colors.white }]}>
+                  {vp}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          {(recordedVoiceUri || existingVoiceUrl) && (
+            <View style={{ marginBottom: 10 }}>
+              <VoiceNotePlayer url={recordedVoiceUri || existingVoiceUrl!} prompt={vibePrompt} />
+            </View>
+          )}
+          <Pressable
+            style={[
+              styles.goalPill,
+              {
+                backgroundColor: isRecording ? colors.rose : colors.brandSoft,
+                borderColor: isRecording ? colors.rose : colors.borderBrand,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                paddingVertical: 11,
+              },
+            ]}
+            onPress={() => void toggleRecording()}
+          >
+            <Ionicons name={isRecording ? 'stop' : 'mic'} size={16} color={colors.white} />
+            <Text style={{ color: colors.white, fontSize: 13, fontWeight: '800' }}>
+              {isRecording ? 'Stop Recording' : 'Record Voice Vibe Check'}
+            </Text>
+          </Pressable>
+        </View>
 
         <GradientButton
           title="Save Dating Profile"
