@@ -29,6 +29,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { loginUser, resetPassword } from '../../src/lib/auth';
 import { GradientButton } from '../../src/components/GradientButton';
+import { GoogleSignInButton } from '../../src/components/GoogleSignInButton';
 import { colors } from '../../src/theme/colors';
 
 const REMEMBER_KEY = 'rhockstar_remembered_email';
@@ -227,6 +228,8 @@ export default function LoginScreen() {
               disabled={!identifier.trim() || !password}
               style={{ marginTop: 6 }}
             />
+
+            <GoogleSignInButton label="Continue with Google" />
           </Animated.View>
 
           <Animated.View entering={FadeInDown.delay(220).duration(380)} style={styles.footer}>

@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Mail, Lock, ArrowRight, Loader2, Eye, EyeOff } from "lucide-react";
-import { loginUser } from "@/lib/auth";
+import { loginUser, signInWithGoogle } from "@/lib/auth";
 import Image from "next/image";
 import ResetPasswordModal from "@/components/auth/ResetPasswordModal";
 import { useAuthStore } from "@/store/useAuthStore";
@@ -64,6 +64,21 @@ export default function LoginPage() {
       setLoading(false);
     } else if (user) {
       window.location.replace("/feed");
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    if (loading) return;
+    setError("");
+    setLoading(true);
+    const { user, error: gErr } = await signInWithGoogle();
+    if (gErr) {
+      setError(gErr);
+      setLoading(false);
+    } else if (user) {
+      window.location.replace("/feed");
+    } else {
+      setLoading(false);
     }
   };
 
@@ -237,6 +252,27 @@ export default function LoginPage() {
               </div>
             </button>
           </form>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="h-px flex-1 bg-white/10" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">or</span>
+            <div className="h-px flex-1 bg-white/10" />
+          </div>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleLogin}
+            className="w-full flex items-center justify-center gap-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 px-5 py-3.5 text-sm font-bold text-white transition-all disabled:opacity-50"
+          >
+            <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+              <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+            </svg>
+            Continue with Google
+          </button>
 
           <div className="mt-8 text-center text-sm font-medium text-slate-400">
             Don&apos;t have an account?{" "}

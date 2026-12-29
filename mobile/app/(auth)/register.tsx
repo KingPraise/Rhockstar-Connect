@@ -20,6 +20,7 @@ import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { registerUser } from '../../src/lib/auth';
 import { formatDobIso } from '../../src/lib/age';
 import { GradientButton } from '../../src/components/GradientButton';
+import { GoogleSignInButton } from '../../src/components/GoogleSignInButton';
 import {
   checkPasswordRules,
   PasswordMatchBadge,
@@ -315,6 +316,12 @@ export default function RegisterScreen() {
               loading={loading}
               disabled={!canSubmit}
               style={{ marginTop: 6 }}
+            />
+
+            <GoogleSignInButton
+              label="Continue with Google"
+              referralCode={referralCode}
+              accountType={accountType}
             />
           </Animated.View>
 

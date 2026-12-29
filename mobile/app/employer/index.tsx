@@ -17,10 +17,10 @@ import {
   fetchJobs,
   updateJobStatus,
   type JobListing,
-} from '../src/lib/services';
-import { useAuthStore } from '../src/store/useAuthStore';
-import { GradientButton } from '../src/components/GradientButton';
-import { colors } from '../src/theme/colors';
+} from '../../src/lib/services';
+import { useAuthStore } from '../../src/store/useAuthStore';
+import { GradientButton } from '../../src/components/GradientButton';
+import { colors } from '../../src/theme/colors';
 
 export default function EmployerScreen() {
   const insets = useSafeAreaInsets();
@@ -84,6 +84,20 @@ export default function EmployerScreen() {
       </View>
 
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]}>
+        <Pressable
+          style={styles.adsBanner}
+          onPress={() => router.push('/employer-ads')}
+        >
+          <View style={styles.adsIcon}>
+            <Ionicons name="megaphone" size={20} color={colors.brandBright} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.adsTitle}>Sponsored Ads Manager</Text>
+            <Text style={styles.adsSub}>Promote your brand & track impressions</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
+        </Pressable>
+
         <Text style={styles.section}>Post New Vacancy</Text>
         <View style={styles.card}>
           <TextInput style={styles.input} placeholder="Job Title *" placeholderTextColor={colors.textDim} value={title} onChangeText={setTitle} />
@@ -97,12 +111,25 @@ export default function EmployerScreen() {
         <Text style={styles.section}>Your Listings ({jobs.length})</Text>
         {jobs.map((job) => (
           <View key={job.id} style={styles.jobRow}>
-            <View style={{ flex: 1 }}>
+            <Pressable
+              style={{ flex: 1 }}
+              onPress={() =>
+                router.push(`/employer/${job.id}?title=${encodeURIComponent(job.title)}` as never)
+              }
+            >
               <Text style={styles.jobTitle}>{job.title}</Text>
               <Text style={styles.jobSub}>
-                {job.location} • {job.status === 'filled' ? 'Filled' : 'Open'}
+                {job.location} • {job.status === 'filled' ? 'Filled' : 'Open'} • {job.applicantsCount || 0} applicants
               </Text>
-            </View>
+            </Pressable>
+            <Pressable
+              style={[styles.smallBtn, { backgroundColor: colors.brandSoft }]}
+              onPress={() =>
+                router.push(`/employer/${job.id}?title=${encodeURIComponent(job.title)}` as never)
+              }
+            >
+              <Text style={[styles.smallText, { color: colors.brandBright }]}>ATS</Text>
+            </Pressable>
             <Pressable
               style={styles.smallBtn}
               onPress={async () => {
@@ -168,4 +195,24 @@ const styles = StyleSheet.create({
   jobSub: { color: colors.textMuted, fontSize: 12.5, marginTop: 2 },
   smallBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.cyanSoft },
   smallText: { color: colors.cyan, fontSize: 12, fontWeight: '800' },
+  adsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    backgroundColor: colors.brandSoft,
+    borderRadius: 16,
+    padding: 13,
+    borderWidth: 1,
+    borderColor: colors.borderBrand,
+  },
+  adsIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: 'rgba(168,85,247,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  adsTitle: { color: colors.white, fontSize: 14.5, fontWeight: '800' },
+  adsSub: { color: colors.textMuted, fontSize: 12, marginTop: 1 },
 });

@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -92,7 +93,13 @@ export default function ChatDetailScreen() {
     (m) => !(profile?.uid && m.deletedForMe?.includes(profile.uid))
   );
 
-  const handleSend = async (media?: { imageUri?: string; audioUri?: string }) => {
+  const handleSend = async (media?: {
+    imageUri?: string;
+    audioUri?: string;
+    documentUri?: string;
+    documentName?: string;
+    documentMime?: string;
+  }) => {
     if (!id || !profile || sending) return;
 
     if (editingMsg && !media) {
@@ -109,7 +116,7 @@ export default function ChatDetailScreen() {
       return;
     }
 
-    if (!text.trim() && !media?.imageUri && !media?.audioUri) return;
+    if (!text.trim() && !media?.imageUri && !media?.audioUri && !media?.documentUri) return;
     setSending(true);
     const body = text;
     const reply = replyTo;
@@ -124,19 +131,54 @@ export default function ChatDetailScreen() {
         text: body,
         imageUri: media?.imageUri,
         audioUri: media?.audioUri,
+        documentUri: media?.documentUri,
+        documentName: media?.documentName,
+        documentMime: media?.documentMime,
         replyToId: reply?.id,
         replyToText: reply
           ? reply.type === 'image'
             ? '📷 Photo'
             : reply.type === 'audio'
               ? '🎤 Voice note'
-              : reply.text?.slice(0, 70)
+              : reply.type === 'document'
+                ? `📎 ${reply.documentName || 'Document'}`
+                : reply.text?.slice(0, 70)
           : undefined,
       });
     } catch (err) {
       Alert.alert('Send Failed', (err as Error).message || 'Could not send message.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handlePickDocument = async () => {
+    setAttachOpen(false);
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: [
+          'application/pdf',
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'text/plain',
+          '*/*',
+        ],
+        copyToCacheDirectory: true,
+      });
+      if (!res.canceled && res.assets?.[0]) {
+        const file = res.assets[0];
+        if (file.size && file.size > 15 * 1024 * 1024) {
+          Alert.alert('File Too Large', 'Please choose a file smaller than 15 MB.');
+          return;
+        }
+        await handleSend({
+          documentUri: file.uri,
+          documentName: file.name || 'document',
+          documentMime: file.mimeType || 'application/octet-stream',
+        });
+      }
+    } catch (err) {
+      Alert.alert('Document Error', (err as Error).message || 'Could not attach document.');
     }
   };
 
@@ -430,6 +472,15 @@ export default function ChatDetailScreen() {
                   <Ionicons name="camera" size={22} color={colors.cyan} />
                 </View>
                 <Text style={styles.attachLbl}>Camera</Text>
+              </Pressable>
+              <Pressable
+                style={styles.attachItem}
+                onPress={() => void handlePickDocument()}
+              >
+                <View style={[styles.attachIcon, { backgroundColor: colors.amberSoft }]}>
+                  <Ionicons name="document-text" size={22} color={colors.amber} />
+                </View>
+                <Text style={styles.attachLbl}>Document</Text>
               </Pressable>
               <Pressable
                 style={styles.attachItem}

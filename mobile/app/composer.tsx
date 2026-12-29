@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -32,6 +33,7 @@ export default function ComposerScreen() {
   const [content, setContent] = useState('');
   const [images, setImages] = useState<string[]>([]);
   const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [docFile, setDocFile] = useState<{ uri: string; name: string; mime?: string } | null>(null);
   const [showPoll, setShowPoll] = useState(false);
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState(['', '']);
@@ -124,9 +126,28 @@ export default function ComposerScreen() {
     }
   };
 
+  const pickDocument = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain', '*/*'],
+        copyToCacheDirectory: true,
+      });
+      if (!res.canceled && res.assets?.[0]) {
+        const f = res.assets[0];
+        if (f.size && f.size > 15 * 1024 * 1024) {
+          Alert.alert('File Too Large', 'Max document size is 15 MB.');
+          return;
+        }
+        setDocFile({ uri: f.uri, name: f.name || 'Attachment', mime: f.mimeType || undefined });
+      }
+    } catch {
+      Alert.alert('Error', 'Could not select document.');
+    }
+  };
+
   const handlePublish = async () => {
     if (!profile) return;
-    if (!content.trim() && images.length === 0 && !videoUri && !pollQ.trim()) return;
+    if (!content.trim() && images.length === 0 && !videoUri && !docFile && !pollQ.trim()) return;
 
     let poll = null;
     if (showPoll && pollQ.trim()) {
@@ -145,9 +166,10 @@ export default function ComposerScreen() {
     const draftText = content;
     const draftImgs = [...images];
     const draftVideo = videoUri;
+    const draftDoc = docFile;
 
-    // Background publish when images or video are attached so users never wait on slow networks!
-    if (draftImgs.length > 0 || draftVideo) {
+    // Background publish when media or docs are attached so users never wait on slow networks!
+    if (draftImgs.length > 0 || draftVideo || draftDoc) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       await AsyncStorage.removeItem(DRAFT_KEY);
       router.back();
@@ -156,6 +178,9 @@ export default function ComposerScreen() {
         content: draftText,
         imageUris: draftImgs.length > 0 ? draftImgs : undefined,
         videoUri: draftVideo,
+        documentUri: draftDoc?.uri,
+        documentName: draftDoc?.name,
+        documentMime: draftDoc?.mime,
         poll,
       }).then((res) => {
         if (res.success && res.postId) {
@@ -197,7 +222,7 @@ export default function ComposerScreen() {
           title="Post"
           onPress={handlePublish}
           loading={posting}
-          disabled={!content.trim() && images.length === 0 && !videoUri && !pollQ.trim()}
+          disabled={!content.trim() && images.length === 0 && !videoUri && !docFile && !pollQ.trim()}
           style={{ borderRadius: 12, paddingHorizontal: 0 }}
         />
       </View>
@@ -273,6 +298,18 @@ export default function ComposerScreen() {
             </View>
           )}
 
+          {docFile && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, borderRadius: 12, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+              <Ionicons name="document-text" size={20} color={colors.cyan} />
+              <Text style={{ flex: 1, color: colors.white, fontSize: 13, fontWeight: '700' }} numberOfLines={1}>
+                {docFile.name}
+              </Text>
+              <Pressable onPress={() => setDocFile(null)}>
+                <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+              </Pressable>
+            </View>
+          )}
+
           {showPoll && (
             <View style={styles.pollCard}>
               <Text style={styles.pollLabel}>Create Poll</Text>
@@ -314,6 +351,10 @@ export default function ComposerScreen() {
           <Pressable style={styles.toolBtn} onPress={pickVideo}>
             <Ionicons name="videocam-outline" size={20} color={colors.brandBright} />
             <Text style={styles.toolText}>{videoUri ? 'Video ✓' : 'Video'}</Text>
+          </Pressable>
+          <Pressable style={styles.toolBtn} onPress={pickDocument}>
+            <Ionicons name="document-attach-outline" size={20} color={colors.cyan} />
+            <Text style={styles.toolText}>{docFile ? 'Doc ✓' : 'Doc'}</Text>
           </Pressable>
           <Pressable style={styles.toolBtn} onPress={() => setShowPoll(!showPoll)}>
             <Ionicons name="bar-chart-outline" size={20} color={colors.amber} />
@@ -382,8 +423,9 @@ const styles = StyleSheet.create({
   },
   toolbar: {
     flexDirection: 'row',
-    gap: 10,
-    paddingHorizontal: 14,
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 12,
     paddingTop: 10,
     backgroundColor: colors.surface,
     borderTopWidth: 1,
@@ -392,10 +434,10 @@ const styles = StyleSheet.create({
   toolBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 11,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,

@@ -1,6 +1,8 @@
 import { 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
   signOut,
   updateProfile,
   setPersistence,
@@ -153,6 +155,54 @@ export const registerUser = async (
       };
     }
     return { user: null, error: rawMsg };
+  }
+};
+
+export const signInWithGoogle = async (
+  referralCode?: string,
+  accountType: 'standard' | 'employer' = 'standard'
+) => {
+  try {
+    await setPersistence(auth, browserLocalPersistence).catch(() => {});
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await signInWithPopup(auth, provider);
+    const idToken = await cred.user.getIdToken();
+
+    const res = await fetch('/api/auth/google-onboard', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ referralCode, accountType }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { user: null, error: data.error || 'Could not complete Google Sign-In.' };
+    }
+
+    if (data.profile?.isBanned) {
+      await signOut(auth);
+      return { user: null, error: 'Your account has been suspended due to policy violations.' };
+    }
+
+    if (data.profile) {
+      useAuthStore.getState().setProfile(data.profile as UserProfile);
+    }
+    useAuthStore.getState().setUser(cred.user);
+    useAuthStore.getState().setLoading(false);
+    return { user: cred.user, error: null };
+  } catch (err: any) {
+    const code = err?.code || '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { user: null, error: null };
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return { user: null, error: 'Google Sign-In is not enabled yet in Firebase Authentication.' };
+    }
+    return { user: null, error: err?.message || 'Google Sign-In failed.' };
   }
 };
 

@@ -17,7 +17,7 @@ export async function getAuthHeader(): Promise<Record<string, string>> {
 
 export async function uploadMediaToCloudinary(
   uri: string,
-  folder: 'posts' | 'avatars' | 'covers' | 'dating_photos' | 'dating_voice' | 'messages',
+  folder: 'posts' | 'avatars' | 'covers' | 'dating_photos' | 'dating_voice' | 'messages' | 'ads_media' | 'ads_logos',
   resourceType: 'image' | 'video' | 'auto' = 'image',
   chatId?: string,
   overrideName?: string,

@@ -117,10 +117,16 @@ export default function ProfileScreen() {
     ...(profile.accountType === 'employer' || profile.role === 'admin'
       ? [
           {
-            label: 'Employer Job Manager',
+            label: 'Employer Job Manager & ATS',
             icon: 'briefcase-outline' as const,
             color: colors.cyan,
             onPress: () => router.push('/employer'),
+          },
+          {
+            label: 'Sponsored Ads Manager',
+            icon: 'megaphone-outline' as const,
+            color: colors.brandBright,
+            onPress: () => router.push('/employer-ads'),
           },
         ]
       : []),

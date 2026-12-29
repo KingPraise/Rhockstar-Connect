@@ -133,7 +133,9 @@ export default function RootLayout() {
             <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="dating-setup" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="edit-profile" options={{ animation: 'slide_from_bottom' }} />
-            <Stack.Screen name="employer" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="employer/index" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="employer/[jobId]" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="employer-ads" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="referrals" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="insights" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="companies" options={{ animation: 'slide_from_right' }} />

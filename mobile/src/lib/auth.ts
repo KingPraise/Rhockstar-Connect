@@ -1,5 +1,7 @@
 import {
   signInWithEmailAndPassword,
+  signInWithCredential,
+  GoogleAuthProvider,
   signOut,
   sendPasswordResetEmail,
 } from 'firebase/auth';
@@ -177,6 +179,48 @@ export async function resetPassword(email: string): Promise<{ success: boolean; 
     return { success: true };
   } catch (err) {
     return { success: false, error: (err as Error).message || 'Could not send reset email.' };
+  }
+}
+
+export async function signInWithGoogleIdToken(
+  idToken: string,
+  opts?: { referralCode?: string; accountType?: 'standard' | 'employer' }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const credential = GoogleAuthProvider.credential(idToken);
+    const cred = await signInWithCredential(auth, credential);
+    const firebaseToken = await cred.user.getIdToken();
+
+    const res = await fetch(`${API_BASE_URL}/api/auth/google-onboard`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${firebaseToken}`,
+      },
+      body: JSON.stringify({
+        referralCode: opts?.referralCode?.trim() || undefined,
+        accountType: opts?.accountType || 'standard',
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, error: data.error || 'Could not finalize Google Sign-In.' };
+    }
+
+    if (data.profile?.isBanned) {
+      await signOut(auth);
+      return { success: false, error: 'Your account has been suspended due to policy violations.' };
+    }
+
+    if (data.profile) {
+      useAuthStore.getState().setProfile(data.profile as UserProfile);
+    }
+    useAuthStore.getState().setUser(cred.user);
+    useAuthStore.getState().setLoading(false);
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: (err as Error).message || 'Google Sign-In failed.' };
   }
 }
 

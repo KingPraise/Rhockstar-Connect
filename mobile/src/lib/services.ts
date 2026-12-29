@@ -92,8 +92,34 @@ export interface JobApplication {
   employerId?: string;
   applicantId: string;
   applicantName: string;
+  applicantAvatar?: string;
+  applicantTitle?: string;
+  coverLetter?: string;
+  resumeUrl?: string;
   status: string;
   appliedAt: unknown;
+}
+
+export interface Advertisement {
+  id: string;
+  companyId: string;
+  companyName: string;
+  companyLogo?: string;
+  companyEmail?: string;
+  title: string;
+  content: string;
+  mediaUrl?: string;
+  mediaType?: 'image' | 'video';
+  ctaText: string;
+  targetUrl: string;
+  status: 'pending' | 'approved' | 'rejected' | 'active' | 'paused' | 'expired';
+  rejectionReason?: string;
+  price?: number;
+  currency?: string;
+  durationDays?: number;
+  viewsCount?: number;
+  clicksCount?: number;
+  createdAt?: unknown;
 }
 
 export interface ChatThread {
@@ -270,12 +296,16 @@ export async function createNativePost(params: {
   content: string;
   imageUris?: string[];
   videoUri?: string | null;
+  documentUri?: string | null;
+  documentName?: string | null;
+  documentMime?: string | null;
   poll?: PollData | null;
 }): Promise<{ success: boolean; postId?: string; error?: string }> {
   try {
     let images: string[] = [];
     let imageUrl: string | null = null;
     let videoUrl: string | null = null;
+    let documentUrl: string | null = null;
 
     if (params.imageUris && params.imageUris.length > 0) {
       images = await Promise.all(
@@ -290,6 +320,17 @@ export async function createNativePost(params: {
       videoUrl = await uploadMediaToCloudinary(params.videoUri, 'posts', 'video');
     }
 
+    if (params.documentUri) {
+      documentUrl = await uploadMediaToCloudinary(
+        params.documentUri,
+        'posts',
+        'auto',
+        undefined,
+        params.documentName || 'document.pdf',
+        params.documentMime || 'application/octet-stream'
+      );
+    }
+
     const postRef = await addDoc(collection(db, 'posts'), {
       userId: params.profile.uid,
       user: {
@@ -301,6 +342,9 @@ export async function createNativePost(params: {
       content: params.content.trim(),
       ...(imageUrl ? { imageUrl, images } : {}),
       ...(videoUrl ? { videoUrl } : {}),
+      ...(documentUrl
+        ? { documentUrl, documentName: params.documentName || 'Attachment' }
+        : {}),
       ...(params.poll ? { poll: params.poll } : {}),
       createdAt: serverTimestamp(),
       likes: [],
@@ -522,6 +566,86 @@ export async function fetchUserApplications(uid: string): Promise<JobApplication
   } catch {
     return [];
   }
+}
+
+export async function fetchApplicationsForJob(jobId: string): Promise<JobApplication[]> {
+  try {
+    const q = query(collection(db, 'job_applications'), where('jobId', '==', jobId));
+    const snap = await getDocs(q);
+    const apps = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobApplication);
+    apps.sort((a, b) => toMillis(b.appliedAt) - toMillis(a.appliedAt));
+    return apps;
+  } catch {
+    return [];
+  }
+}
+
+export async function updateApplicationStatus(appId: string, status: string) {
+  await updateDoc(doc(db, 'job_applications', appId), { status });
+}
+
+// -------------------- SPONSORED ADVERTISEMENTS --------------------
+
+export function subscribeToCompanyAds(
+  companyId: string,
+  cb: (ads: Advertisement[]) => void
+) {
+  const q = query(collection(db, 'advertisements'), where('companyId', '==', companyId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Advertisement);
+      list.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function createNativeAdvertisement(params: {
+  companyId: string;
+  companyName: string;
+  companyLogo?: string;
+  companyEmail?: string;
+  title: string;
+  content: string;
+  mediaUri?: string | null;
+  ctaText: string;
+  targetUrl: string;
+  price: number;
+  durationDays: number;
+}) {
+  let mediaUrl: string | undefined;
+  if (params.mediaUri) {
+    mediaUrl = await uploadMediaToCloudinary(params.mediaUri, 'ads_media', 'image');
+  }
+  const ref = await addDoc(collection(db, 'advertisements'), {
+    companyId: params.companyId,
+    companyName: params.companyName,
+    companyLogo: params.companyLogo || '',
+    companyEmail: params.companyEmail || '',
+    title: params.title.trim(),
+    content: params.content.trim(),
+    ...(mediaUrl ? { mediaUrl, mediaType: 'image' } : {}),
+    ctaText: params.ctaText,
+    targetUrl: params.targetUrl.trim(),
+    price: params.price,
+    currency: 'NGN',
+    durationDays: params.durationDays,
+    status: 'pending',
+    viewsCount: 0,
+    clicksCount: 0,
+    createdAt: serverTimestamp(),
+  });
+  return { success: true, id: ref.id };
+}
+
+export async function updateAdCampaignStatus(adId: string, status: 'active' | 'paused') {
+  await updateDoc(doc(db, 'advertisements', adId), { status });
+}
+
+export async function deleteAdCampaign(adId: string) {
+  await deleteDoc(doc(db, 'advertisements', adId));
 }
 
 export async function applyForJobListing(
