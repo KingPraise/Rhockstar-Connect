@@ -16,9 +16,9 @@ import { router } from 'expo-router';
 import {
   deleteJobListing,
   fetchAllAdsAdmin,
+  fetchAllJobsAdmin,
   fetchAllReportsAdmin,
-  fetchAllUsers,
-  fetchJobs,
+  fetchAllUsersAdmin,
   reviewAdAdmin,
   toggleBanUserAdmin,
   updateReportStatusAdmin,
@@ -69,19 +69,42 @@ export default function AdminDashboardScreen() {
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [traction, setTraction] = useState<TractionSnapshot | null>(null);
   const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(false);
 
   const loadAll = async () => {
-    const [u, r, a, j] = await Promise.all([
-      fetchAllUsers(),
-      fetchAllReportsAdmin(),
-      fetchAllAdsAdmin(),
-      fetchJobs(),
-    ]);
-    setUsers(u);
-    setReports(r);
-    setAds(a);
-    setJobs(j);
-    void fetchAdminTraction().then(setTraction).catch(() => {});
+    setLoading(true);
+    try {
+      const [u, r, a, j] = await Promise.all([
+        fetchAllUsersAdmin(),
+        fetchAllReportsAdmin(),
+        fetchAllAdsAdmin(),
+        fetchAllJobsAdmin(),
+      ]);
+      // Reconcile live referral counts from referredBy / referralCodeUsed so counts are always up to date
+      const liveRefByUid = new Map<string, number>();
+      const liveRefByCode = new Map<string, number>();
+      u.forEach((usr) => {
+        const rb = (usr as { referredBy?: string }).referredBy;
+        const rc = (usr as { referralCodeUsed?: string }).referralCodeUsed?.toLowerCase();
+        if (rb) liveRefByUid.set(rb, (liveRefByUid.get(rb) || 0) + 1);
+        if (rc) liveRefByCode.set(rc, (liveRefByCode.get(rc) || 0) + 1);
+      });
+      const enriched = u.map((usr) => {
+        const live = Math.max(
+          Number(usr.referralCount || 0),
+          liveRefByUid.get(usr.uid) || 0,
+          usr.username ? liveRefByCode.get(usr.username.toLowerCase()) || 0 : 0
+        );
+        return live !== usr.referralCount ? { ...usr, referralCount: live } : usr;
+      });
+      setUsers(enriched);
+      setReports(r);
+      setAds(a);
+      setJobs(j);
+      void fetchAdminTraction().then(setTraction).catch(() => {});
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -153,8 +176,10 @@ export default function AdminDashboardScreen() {
   };
 
   const handleSetTier = (u: UserProfile) => {
-    Alert.alert(`Subscription for ${u.fullName}`, 'Choose plan tier:', [
-      ...(['free', 'pro', 'elite'] as const).map((tier) => ({
+    Alert.alert(
+      `Subscription for ${u.fullName}`,
+      'Choose plan tier (tap outside or press Back to cancel):',
+      (['free', 'pro', 'elite'] as const).map((tier) => ({
         text: tier.toUpperCase(),
         onPress: async () => {
           await updateUserSubscriptionAdmin(u.uid, tier);
@@ -165,8 +190,8 @@ export default function AdminDashboardScreen() {
           );
         },
       })),
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
+      { cancelable: true }
+    );
   };
 
   return (
@@ -176,8 +201,8 @@ export default function AdminDashboardScreen() {
           <Ionicons name="arrow-back" size={20} color={colors.white} />
         </Pressable>
         <Text style={styles.title}>Admin Dashboard</Text>
-        <Pressable onPress={() => void loadAll()} style={{ padding: 4 }}>
-          <Ionicons name="refresh" size={20} color={colors.brandBright} />
+        <Pressable onPress={() => void loadAll()} style={{ padding: 4 }} disabled={loading}>
+          <Ionicons name="refresh" size={20} color={loading ? colors.textMuted : colors.brandBright} />
         </Pressable>
       </View>
 

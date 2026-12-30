@@ -261,6 +261,28 @@ export async function fetchAllUsers(): Promise<UserProfile[]> {
   }
 }
 
+export async function fetchAllUsersAdmin(): Promise<UserProfile[]> {
+  try {
+    const snap = await getDocs(collection(db, 'users'));
+    const list = snap.docs.map((d) => ({ uid: d.id, ...d.data() }) as UserProfile);
+    list.sort((a, b) => toMillis((b as { createdAt?: unknown }).createdAt) - toMillis((a as { createdAt?: unknown }).createdAt));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchAllJobsAdmin(): Promise<JobListing[]> {
+  try {
+    const snap = await getDocs(collection(db, 'jobs'));
+    const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobListing);
+    list.sort((a, b) => toMillis(b.postedAt) - toMillis(a.postedAt));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchUserById(uid: string): Promise<UserProfile | null> {
   try {
     const snap = await getDoc(doc(db, 'users', uid));

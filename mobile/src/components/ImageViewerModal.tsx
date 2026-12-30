@@ -12,6 +12,7 @@ import {
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -24,13 +25,25 @@ import { colors } from '../theme/colors';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
-function ZoomableImage({ uri }: { uri: string }) {
+function ZoomableImage({
+  uri,
+  onZoomChange,
+}: {
+  uri: string;
+  onZoomChange: (zoomed: boolean) => void;
+}) {
+  const [isZoomed, setIsZoomed] = useState(false);
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
   const savedTx = useSharedValue(0);
   const savedTy = useSharedValue(0);
+
+  const syncZoom = (zoomed: boolean) => {
+    setIsZoomed(zoomed);
+    onZoomChange(zoomed);
+  };
 
   const reset = () => {
     'worklet';
@@ -40,6 +53,7 @@ function ZoomableImage({ uri }: { uri: string }) {
     ty.value = withSpring(0, { damping: 16, stiffness: 180 });
     savedTx.value = 0;
     savedTy.value = 0;
+    runOnJS(syncZoom)(false);
   };
 
   const pinch = Gesture.Pinch()
@@ -52,10 +66,13 @@ function ZoomableImage({ uri }: { uri: string }) {
         reset();
       } else {
         savedScale.value = scale.value;
+        runOnJS(syncZoom)(true);
       }
     });
 
+  // Only enable single-finger Pan when zoomed in so FlatList handles normal horizontal swipes anywhere on the image
   const pan = Gesture.Pan()
+    .enabled(isZoomed)
     .minPointers(1)
     .onUpdate((e) => {
       if (savedScale.value > 1.05) {
@@ -85,6 +102,7 @@ function ZoomableImage({ uri }: { uri: string }) {
         ty.value = withTiming(offsetY, { duration: 220 });
         savedTx.value = offsetX;
         savedTy.value = offsetY;
+        runOnJS(syncZoom)(true);
       }
     });
 
@@ -130,9 +148,11 @@ export function ImageViewerModal({
   const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [saving, setSaving] = useState(false);
+  const [isAnyZoomed, setIsAnyZoomed] = useState(false);
 
   useEffect(() => {
     setCurrentIndex(initialIndex);
+    setIsAnyZoomed(false);
   }, [initialIndex, visible]);
 
   const handleSave = async () => {
@@ -177,6 +197,7 @@ export function ImageViewerModal({
           data={images}
           horizontal
           pagingEnabled
+          scrollEnabled={!isAnyZoomed}
           showsHorizontalScrollIndicator={false}
           initialScrollIndex={Math.min(initialIndex, images.length - 1)}
           getItemLayout={(_, index) => ({
@@ -188,8 +209,9 @@ export function ImageViewerModal({
           onMomentumScrollEnd={(e) => {
             const idx = Math.round(e.nativeEvent.contentOffset.x / SCREEN_W);
             setCurrentIndex(idx);
+            setIsAnyZoomed(false);
           }}
-          renderItem={({ item }) => <ZoomableImage uri={item} />}
+          renderItem={({ item }) => <ZoomableImage uri={item} onZoomChange={setIsAnyZoomed} />}
         />
 
         {images.length > 1 && (

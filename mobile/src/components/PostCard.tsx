@@ -58,6 +58,7 @@ export function PostCard({
   const { profile, setProfile } = useAuthStore();
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
   // Edit Post state
@@ -143,70 +144,29 @@ export function PostCard({
   const handleOptions = () => {
     if (!profile) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const opts: Array<{ text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }> = [];
+    setOptionsOpen(true);
+  };
 
-    if (isOwner) {
-      opts.push({
-        text: 'Edit Post',
-        onPress: () => {
-          setEditText(post.content || '');
-          setEditOpen(true);
-        },
-      });
-    }
-
-    opts.push({
-      text: isSaved ? 'Remove Bookmark' : 'Save Post',
-      onPress: () => void handleSave(),
-    });
-
-    if (images.length > 0) {
-      opts.push({
-        text: 'Download Photo',
-        onPress: () => void saveMediaToGallery(images[0], 'image'),
-      });
-    }
-    if (post.videoUrl) {
-      opts.push({
-        text: 'Download Video',
-        onPress: () => void saveMediaToGallery(post.videoUrl!, 'video'),
-      });
-    }
-
-    if (profile.uid !== post.userId) {
-      opts.push({ text: 'Report Post', onPress: () => setReportOpen(true) });
-      opts.push({
-        text: `Block @${post.user?.handle || 'user'}`,
+  const confirmDeletePost = () => {
+    setOptionsOpen(false);
+    Alert.alert('Delete Post?', 'This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
         style: 'destructive',
-        onPress: async () => {
-          await blockUser(profile.uid, post.userId);
-          const next = [...(profile.blockedUsers || []), post.userId];
-          setProfile({ ...profile, blockedUsers: next });
-          onBlocked?.(post.userId);
-          Alert.alert('User Blocked', 'Their posts will no longer appear in your feed.');
-        },
-      });
-    }
+        onPress: () => void deletePostById(post.id),
+      },
+    ]);
+  };
 
-    if (isOwner) {
-      opts.push({
-        text: 'Delete Post',
-        style: 'destructive',
-        onPress: () => {
-          Alert.alert('Delete Post?', 'This cannot be undone.', [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete',
-              style: 'destructive',
-              onPress: () => void deletePostById(post.id),
-            },
-          ]);
-        },
-      });
-    }
-
-    opts.push({ text: 'Cancel', style: 'cancel' });
-    Alert.alert('Post Options', undefined, opts);
+  const handleBlockAuthor = async () => {
+    if (!profile) return;
+    setOptionsOpen(false);
+    await blockUser(profile.uid, post.userId);
+    const next = [...(profile.blockedUsers || []), post.userId];
+    setProfile({ ...profile, blockedUsers: next });
+    onBlocked?.(post.userId);
+    Alert.alert('User Blocked', 'Their posts will no longer appear in your feed.');
   };
 
   const openMentionedProfile = async (rawHandle: string) => {
@@ -553,6 +513,109 @@ export function PostCard({
         </View>
       </Modal>
 
+      {/* Post Options Bottom Sheet (replaces Android 3-button Alert limit) */}
+      <Modal
+        visible={optionsOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setOptionsOpen(false)}
+      >
+        <Pressable style={styles.modalBackdropBottom} onPress={() => setOptionsOpen(false)}>
+          <Pressable style={styles.optionsSheet} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.likesHead}>
+              <Text style={styles.modalTitle}>Post Options</Text>
+              <Pressable onPress={() => setOptionsOpen(false)} hitSlop={10}>
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </Pressable>
+            </View>
+
+            {isOwner && (
+              <Pressable
+                style={styles.optRow}
+                onPress={() => {
+                  setOptionsOpen(false);
+                  setEditText(post.content || '');
+                  setEditOpen(true);
+                }}
+              >
+                <Ionicons name="create-outline" size={20} color={colors.white} />
+                <Text style={styles.optTxt}>Edit Post</Text>
+              </Pressable>
+            )}
+
+            <Pressable
+              style={styles.optRow}
+              onPress={() => {
+                setOptionsOpen(false);
+                void handleSave();
+              }}
+            >
+              <Ionicons name={isSaved ? 'bookmark' : 'bookmark-outline'} size={20} color={colors.brandBright} />
+              <Text style={styles.optTxt}>{isSaved ? 'Remove Bookmark' : 'Save Post'}</Text>
+            </Pressable>
+
+            {images.length > 0 && (
+              <Pressable
+                style={styles.optRow}
+                onPress={() => {
+                  setOptionsOpen(false);
+                  void saveMediaToGallery(images[0], 'image');
+                }}
+              >
+                <Ionicons name="download-outline" size={20} color={colors.emerald} />
+                <Text style={styles.optTxt}>Download Photo</Text>
+              </Pressable>
+            )}
+
+            {Boolean(post.videoUrl) && (
+              <Pressable
+                style={styles.optRow}
+                onPress={() => {
+                  setOptionsOpen(false);
+                  void saveMediaToGallery(post.videoUrl!, 'video');
+                }}
+              >
+                <Ionicons name="download-outline" size={20} color={colors.emerald} />
+                <Text style={styles.optTxt}>Download Video</Text>
+              </Pressable>
+            )}
+
+            {profile && profile.uid !== post.userId && (
+              <>
+                <Pressable
+                  style={styles.optRow}
+                  onPress={() => {
+                    setOptionsOpen(false);
+                    setReportOpen(true);
+                  }}
+                >
+                  <Ionicons name="flag-outline" size={20} color={colors.amber} />
+                  <Text style={styles.optTxt}>Report Post</Text>
+                </Pressable>
+                <Pressable style={styles.optRow} onPress={() => void handleBlockAuthor()}>
+                  <Ionicons name="ban-outline" size={20} color={colors.rose} />
+                  <Text style={[styles.optTxt, { color: colors.rose }]}>
+                    Block @{post.user?.handle || 'user'}
+                  </Text>
+                </Pressable>
+              </>
+            )}
+
+            {isOwner && (
+              <Pressable style={styles.optRow} onPress={confirmDeletePost}>
+                <Ionicons name="trash-outline" size={20} color={colors.rose} />
+                <Text style={[styles.optTxt, { color: colors.rose }]}>Delete Post</Text>
+              </Pressable>
+            )}
+
+            <Pressable style={styles.optCancelBtn} onPress={() => setOptionsOpen(false)}>
+              <Text style={styles.optCancelTxt}>Cancel</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {profile && (
         <ReportModal
           visible={reportOpen}
@@ -725,4 +788,42 @@ const styles = StyleSheet.create({
   },
   likerName: { color: colors.white, fontSize: 14, fontWeight: '700' },
   likerHandle: { color: colors.textMuted, fontSize: 12 },
+  optionsSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 24,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderStrong,
+    gap: 4,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.borderStrong,
+    alignSelf: 'center',
+    marginBottom: 8,
+  },
+  optRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+  },
+  optTxt: { color: colors.white, fontSize: 15, fontWeight: '700' },
+  optCancelBtn: {
+    marginTop: 8,
+    paddingVertical: 13,
+    borderRadius: 14,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+  },
+  optCancelTxt: { color: colors.textSecondary, fontSize: 14.5, fontWeight: '800' },
 });
