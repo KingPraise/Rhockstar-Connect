@@ -4,6 +4,7 @@ import {
   FlatList,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -21,15 +22,42 @@ import {
   reviewAdAdmin,
   toggleBanUserAdmin,
   updateReportStatusAdmin,
+  updateUserSubscriptionAdmin,
   type AdminReportItem,
   type Advertisement,
   type JobListing,
 } from '../src/lib/services';
+import {
+  fetchAdminTraction,
+  fetchOrphanUsersAdmin,
+  hardDeleteUserAdmin,
+  purgeOrphanUsersAdmin,
+  resetAdminReferrals,
+} from '../src/lib/api';
 import { useAuthStore, type UserProfile } from '../src/store/useAuthStore';
 import { Avatar } from '../src/components/Avatar';
 import { colors } from '../src/theme/colors';
 
-type AdminTab = 'overview' | 'users' | 'reports' | 'ads' | 'jobs' | 'referrals';
+type AdminTab = 'overview' | 'traction' | 'users' | 'subscriptions' | 'reports' | 'ads' | 'jobs' | 'referrals';
+
+interface TractionSnapshot {
+  generatedAt?: string;
+  growth?: { totalUsers: number; newUsers7d: number; newUsers30d: number; referralSignups: number };
+  engagement?: {
+    dau: number;
+    wau: number;
+    mau: number;
+    stickinessPct: number;
+    totalPosts: number;
+    posts7d: number;
+    communities: number;
+    acceptedConnections: number;
+    mutualMatches: number;
+    jobs: number;
+    jobApplications: number;
+  };
+  commercial?: { paidSubscribers: number; paidAds: number; estimatedMRRUSD: number; paidConversionPct: number };
+}
 
 export default function AdminDashboardScreen() {
   const insets = useSafeAreaInsets();
@@ -39,6 +67,7 @@ export default function AdminDashboardScreen() {
   const [reports, setReports] = useState<AdminReportItem[]>([]);
   const [ads, setAds] = useState<Advertisement[]>([]);
   const [jobs, setJobs] = useState<JobListing[]>([]);
+  const [traction, setTraction] = useState<TractionSnapshot | null>(null);
   const [search, setSearch] = useState('');
 
   const loadAll = async () => {
@@ -52,6 +81,7 @@ export default function AdminDashboardScreen() {
     setReports(r);
     setAds(a);
     setJobs(j);
+    void fetchAdminTraction().then(setTraction).catch(() => {});
   };
 
   useEffect(() => {
@@ -86,6 +116,59 @@ export default function AdminDashboardScreen() {
     .filter((u) => Number(u.referralCount || 0) > 0)
     .sort((a, b) => Number(b.referralCount || 0) - Number(a.referralCount || 0));
 
+  const shareTraction = async () => {
+    if (!traction?.growth || !traction.engagement || !traction.commercial) return;
+    const msg = [
+      `Rhockstar Connect — Live Traction Snapshot`,
+      `• Users: ${traction.growth.totalUsers} (+${traction.growth.newUsers7d} 7d / +${traction.growth.newUsers30d} 30d / ${traction.growth.referralSignups} referrals)`,
+      `• Engagement: DAU ${traction.engagement.dau} | WAU ${traction.engagement.wau} | MAU ${traction.engagement.mau} (${traction.engagement.stickinessPct}% stickiness)`,
+      `• Activity: ${traction.engagement.totalPosts} posts | ${traction.engagement.communities} communities | ${traction.engagement.acceptedConnections} connections | ${traction.engagement.mutualMatches} matches | ${traction.engagement.jobs} jobs`,
+      `• Commercial: ${traction.commercial.paidSubscribers} paid subs (${traction.commercial.paidConversionPct}%) | ${traction.commercial.paidAds} paid ads | ~$${traction.commercial.estimatedMRRUSD} MRR`,
+    ].join('\n');
+    await Share.share({ message: msg }).catch(() => {});
+  };
+
+  const handleScanOrphans = async () => {
+    try {
+      const res = await fetchOrphanUsersAdmin();
+      const count = res?.orphans?.length ?? res?.count ?? 0;
+      if (count === 0) {
+        Alert.alert('Clean Database', 'No orphaned Auth accounts found.');
+        return;
+      }
+      Alert.alert('Orphan Accounts Found', `Found ${count} orphaned Auth account(s) without Firestore profiles. Purge them?`, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Purge All',
+          style: 'destructive',
+          onPress: async () => {
+            await purgeOrphanUsersAdmin();
+            Alert.alert('Purged', 'Orphaned accounts cleaned up.');
+          },
+        },
+      ]);
+    } catch (err) {
+      Alert.alert('Scan Error', (err as Error).message || 'Could not check orphan accounts.');
+    }
+  };
+
+  const handleSetTier = (u: UserProfile) => {
+    Alert.alert(`Subscription for ${u.fullName}`, 'Choose plan tier:', [
+      ...(['free', 'pro', 'elite'] as const).map((tier) => ({
+        text: tier.toUpperCase(),
+        onPress: async () => {
+          await updateUserSubscriptionAdmin(u.uid, tier);
+          setUsers((prev) =>
+            prev.map((x) =>
+              x.uid === u.uid ? { ...x, subscriptionTier: tier, subscriptionStatus: tier === 'free' ? 'inactive' : 'active' } : x
+            )
+          );
+        },
+      })),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
+  };
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.header}>
@@ -100,12 +183,12 @@ export default function AdminDashboardScreen() {
 
       <View style={styles.tabsBar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingHorizontal: 12, paddingVertical: 8 }}>
-          {(['overview', 'users', 'reports', 'ads', 'jobs', 'referrals'] as const).map((t) => {
+          {(['overview', 'traction', 'users', 'subscriptions', 'reports', 'ads', 'jobs', 'referrals'] as const).map((t) => {
             const active = tab === t;
             return (
               <Pressable key={t} style={[styles.tabChip, active && styles.tabActive]} onPress={() => setTab(t)}>
                 <Text style={[styles.tabTxt, active && { color: colors.white }]}>
-                  {t.charAt(0).toUpperCase() + t.slice(1)}
+                  {t === 'subscriptions' ? 'Subs' : t.charAt(0).toUpperCase() + t.slice(1)}
                   {t === 'reports' && pendingReports > 0 ? ` (${pendingReports})` : ''}
                 </Text>
               </Pressable>
@@ -135,18 +218,60 @@ export default function AdminDashboardScreen() {
         </ScrollView>
       )}
 
+      {tab === 'traction' && (
+        <ScrollView contentContainerStyle={[styles.scroll, { gap: 10, paddingBottom: insets.bottom + 24 }]}>
+          {traction?.growth && traction.engagement && traction.commercial ? (
+            <>
+              <View style={styles.reportCard}>
+                <Text style={styles.cardTitle}>Growth Metrics</Text>
+                <Text style={styles.cardSub}>
+                  Total: {traction.growth.totalUsers} • +7d: {traction.growth.newUsers7d} • +30d: {traction.growth.newUsers30d} • Referrals: {traction.growth.referralSignups}
+                </Text>
+              </View>
+              <View style={styles.reportCard}>
+                <Text style={styles.cardTitle}>Engagement & Stickiness</Text>
+                <Text style={styles.cardSub}>
+                  DAU: {traction.engagement.dau} | WAU: {traction.engagement.wau} | MAU: {traction.engagement.mau} ({traction.engagement.stickinessPct}%)
+                </Text>
+                <Text style={styles.cardSub}>
+                  Posts: {traction.engagement.totalPosts} ({traction.engagement.posts7d} 7d) • Communities: {traction.engagement.communities} • Matches: {traction.engagement.mutualMatches}
+                </Text>
+              </View>
+              <View style={styles.reportCard}>
+                <Text style={styles.cardTitle}>Commercial</Text>
+                <Text style={styles.cardSub}>
+                  Paid Subs: {traction.commercial.paidSubscribers} ({traction.commercial.paidConversionPct}%) • Paid Ads: {traction.commercial.paidAds} • Est. MRR: ${traction.commercial.estimatedMRRUSD}
+                </Text>
+              </View>
+              <Pressable style={styles.shareBtn} onPress={() => void shareTraction()}>
+                <Ionicons name="share-social-outline" size={18} color={colors.white} />
+                <Text style={{ color: colors.white, fontWeight: '800', fontSize: 14 }}>Share Investor Report</Text>
+              </Pressable>
+            </>
+          ) : (
+            <Text style={styles.empty}>Loading live traction snapshot...</Text>
+          )}
+        </ScrollView>
+      )}
+
       {tab === 'users' && (
         <FlatList
           data={filteredUsers}
           keyExtractor={(u) => u.uid}
           ListHeaderComponent={
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search users by name, @username or email..."
-              placeholderTextColor={colors.textDim}
-              value={search}
-              onChangeText={setSearch}
-            />
+            <View style={{ gap: 8, marginBottom: 6 }}>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search users by name, @username or email..."
+                placeholderTextColor={colors.textDim}
+                value={search}
+                onChangeText={setSearch}
+              />
+              <Pressable style={styles.orphanBtn} onPress={() => void handleScanOrphans()}>
+                <Ionicons name="construct-outline" size={15} color={colors.amber} />
+                <Text style={{ color: colors.amber, fontSize: 12, fontWeight: '800' }}>Scan & Clean Orphan Accounts</Text>
+              </Pressable>
+            </View>
           }
           contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
           renderItem={({ item }) => (
@@ -159,19 +284,74 @@ export default function AdminDashboardScreen() {
                 </Text>
               </View>
               {item.role !== 'admin' && (
-                <Pressable
-                  style={[styles.actionBtn, { backgroundColor: item.isBanned ? colors.emeraldSoft : colors.roseSoft }]}
-                  onPress={async () => {
-                    await toggleBanUserAdmin(item.uid, !item.isBanned);
-                    setUsers((prev) => prev.map((u) => (u.uid === item.uid ? { ...u, isBanned: !u.isBanned } : u)));
-                  }}
-                >
-                  <Text style={{ color: item.isBanned ? colors.emerald : colors.rose, fontSize: 11.5, fontWeight: '800' }}>
-                    {item.isBanned ? 'Unban' : 'Ban'}
-                  </Text>
-                </Pressable>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <Pressable
+                    style={[styles.actionBtn, { backgroundColor: item.isBanned ? colors.emeraldSoft : colors.amberSoft }]}
+                    onPress={async () => {
+                      await toggleBanUserAdmin(item.uid, !item.isBanned);
+                      setUsers((prev) => prev.map((u) => (u.uid === item.uid ? { ...u, isBanned: !u.isBanned } : u)));
+                    }}
+                  >
+                    <Text style={{ color: item.isBanned ? colors.emerald : colors.amber, fontSize: 11, fontWeight: '800' }}>
+                      {item.isBanned ? 'Unban' : 'Ban'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.actionBtn, { backgroundColor: colors.roseSoft }]}
+                    onPress={() =>
+                      Alert.alert('Hard Delete User?', `Permanently delete ${item.fullName} from Auth & Firestore?`, [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete Forever',
+                          style: 'destructive',
+                          onPress: async () => {
+                            try {
+                              await hardDeleteUserAdmin(item.uid);
+                              setUsers((prev) => prev.filter((u) => u.uid !== item.uid));
+                            } catch (e) {
+                              Alert.alert('Error', (e as Error).message);
+                            }
+                          },
+                        },
+                      ])
+                    }
+                  >
+                    <Ionicons name="trash-outline" size={14} color={colors.rose} />
+                  </Pressable>
+                </View>
               )}
             </View>
+          )}
+        />
+      )}
+
+      {tab === 'subscriptions' && (
+        <FlatList
+          data={filteredUsers}
+          keyExtractor={(u) => u.uid}
+          ListHeaderComponent={
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search user to grant/revoke Pro or Elite..."
+              placeholderTextColor={colors.textDim}
+              value={search}
+              onChangeText={setSearch}
+            />
+          }
+          contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
+          renderItem={({ item }) => (
+            <Pressable style={styles.card} onPress={() => handleSetTier(item)}>
+              <Avatar uri={item.avatar} name={item.fullName} size={38} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>{item.fullName}</Text>
+                <Text style={styles.cardSub}>@{item.username}</Text>
+              </View>
+              <View style={[styles.actionBtn, { backgroundColor: colors.brandSoft }]}>
+                <Text style={{ color: colors.brandBright, fontSize: 11.5, fontWeight: '800' }}>
+                  {(item.subscriptionTier || 'free').toUpperCase()}
+                </Text>
+              </View>
+            </Pressable>
           )}
         />
       )}
@@ -307,6 +487,28 @@ export default function AdminDashboardScreen() {
         <FlatList
           data={topReferrers}
           keyExtractor={(u) => u.uid}
+          ListHeaderComponent={
+            <Pressable
+              style={[styles.orphanBtn, { borderColor: 'rgba(244,63,94,0.4)', backgroundColor: colors.roseSoft, marginBottom: 6 }]}
+              onPress={() =>
+                Alert.alert('Reset ALL Referrals?', 'This resets referral counts for every user back to 0.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Reset All',
+                    style: 'destructive',
+                    onPress: async () => {
+                      await resetAdminReferrals();
+                      await loadAll();
+                      Alert.alert('Done', 'All referral counts reset.');
+                    },
+                  },
+                ])
+              }
+            >
+              <Ionicons name="refresh-circle-outline" size={16} color={colors.rose} />
+              <Text style={{ color: colors.rose, fontSize: 12, fontWeight: '800' }}>Reset All Referral Counts</Text>
+            </Pressable>
+          }
           contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
           renderItem={({ item, index }) => (
             <View style={styles.card}>
@@ -314,11 +516,26 @@ export default function AdminDashboardScreen() {
               <Avatar uri={item.avatar} name={item.fullName} size={38} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.cardTitle}>{item.fullName}</Text>
-                <Text style={styles.cardSub}>@{item.username}</Text>
+                <Text style={styles.cardSub}>@{item.username} • {item.referralCount || 0} refs</Text>
               </View>
-              <Text style={{ color: colors.emerald, fontWeight: '900', fontSize: 15 }}>
-                {item.referralCount || 0} refs
-              </Text>
+              <Pressable
+                style={[styles.actionBtn, { backgroundColor: colors.roseSoft }]}
+                onPress={() =>
+                  Alert.alert(`Reset ${item.fullName}'s Referrals?`, 'Set count to 0?', [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Reset',
+                      style: 'destructive',
+                      onPress: async () => {
+                        await resetAdminReferrals(item.uid);
+                        setUsers((prev) => prev.map((u) => (u.uid === item.uid ? { ...u, referralCount: 0 } : u)));
+                      },
+                    },
+                  ])
+                }
+              >
+                <Text style={{ color: colors.rose, fontSize: 11, fontWeight: '800' }}>Reset</Text>
+              </Pressable>
             </View>
           )}
           ListEmptyComponent={<Text style={styles.empty}>No referrals recorded yet.</Text>}
@@ -344,20 +561,40 @@ const styles = StyleSheet.create({
   },
   title: { color: colors.white, fontSize: 17, fontWeight: '900' },
   tabsBar: { backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  tabChip: { paddingHorizontal: 13, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
+  tabChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
   tabActive: { backgroundColor: colors.brand, borderColor: colors.brandBright },
-  tabTxt: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
+  tabTxt: { color: colors.textMuted, fontSize: 11.5, fontWeight: '700' },
   scroll: { padding: 14 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   statCard: { width: '48.3%', backgroundColor: colors.card, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: colors.border, gap: 5 },
   statVal: { color: colors.white, fontSize: 24, fontWeight: '900' },
   statLbl: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
   list: { padding: 14, gap: 9 },
-  searchInput: { backgroundColor: colors.input, borderRadius: 12, padding: 11, color: colors.white, borderWidth: 1, borderColor: colors.border, marginBottom: 6, fontSize: 13.5 },
+  searchInput: { backgroundColor: colors.input, borderRadius: 12, padding: 11, color: colors.white, borderWidth: 1, borderColor: colors.border, fontSize: 13.5 },
+  orphanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 11,
+    backgroundColor: colors.amberSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(245,158,11,0.35)',
+  },
+  shareBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: 14,
+    backgroundColor: colors.brand,
+  },
   card: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.card, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.border },
   reportCard: { backgroundColor: colors.card, borderRadius: 14, padding: 13, borderWidth: 1, borderColor: colors.border, gap: 5 },
   cardTitle: { color: colors.white, fontSize: 14, fontWeight: '800' },
-  cardSub: { color: colors.textMuted, fontSize: 12 },
-  actionBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9 },
+  cardSub: { color: colors.textMuted, fontSize: 12, lineHeight: 18 },
+  actionBtn: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 9 },
   empty: { color: colors.textMuted, textAlign: 'center', paddingVertical: 40, fontSize: 13.5 },
 });

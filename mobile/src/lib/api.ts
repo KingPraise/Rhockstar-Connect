@@ -183,3 +183,55 @@ export async function deleteAccountOnServer(): Promise<{ success: boolean; error
     return { success: false, error: (err as Error).message || 'Network error.' };
   }
 }
+
+export async function fetchAdminTraction() {
+  const headers = await getAuthHeader();
+  const res = await fetch(`${API_BASE_URL}/api/admin/traction`, { headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load traction metrics');
+  return data;
+}
+
+export async function resetAdminReferrals(uid?: string) {
+  const headers = await getAuthHeader();
+  const res = await fetch(`${API_BASE_URL}/api/admin/referrals/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(uid ? { userId: uid } : { resetAll: true }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to reset referrals');
+  return data;
+}
+
+export async function hardDeleteUserAdmin(uid: string) {
+  const headers = await getAuthHeader();
+  const res = await fetch(`${API_BASE_URL}/api/admin/users/delete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ userId: uid, uid }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to delete user');
+  return data;
+}
+
+export async function fetchOrphanUsersAdmin() {
+  const headers = await getAuthHeader();
+  const res = await fetch(`${API_BASE_URL}/api/admin/users/orphans`, { headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to scan orphan accounts');
+  return data;
+}
+
+export async function purgeOrphanUsersAdmin(uids?: string[]) {
+  const headers = await getAuthHeader();
+  const res = await fetch(`${API_BASE_URL}/api/admin/users/orphans`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(uids ? { uids } : { purgeAll: true }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to purge orphan accounts');
+  return data;
+}

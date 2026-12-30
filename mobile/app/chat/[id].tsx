@@ -23,18 +23,24 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import * as Haptics from 'expo-haptics';
 import { db } from '../../src/lib/firebase';
 import {
   deleteChatMessageForEveryone,
   deleteChatMessageForMe,
   editChatMessage,
+  fetchAllUsers,
   fetchUserById,
+  forwardChatMessage,
   markChatMessagesRead,
   sendChatMessage,
+  setChatTypingStatus,
   subscribeToChatMessages,
+  subscribeToUserChats,
+  toggleMessageReaction,
   type ChatMessage,
+  type ChatThread,
 } from '../../src/lib/services';
 import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { Avatar } from '../../src/components/Avatar';
@@ -57,6 +63,13 @@ export default function ChatDetailScreen() {
   const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
   const [selectedMsg, setSelectedMsg] = useState<ChatMessage | null>(null);
+  const [partnerTyping, setPartnerTyping] = useState(false);
+  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
+  const [myChats, setMyChats] = useState<ChatThread[]>([]);
+  const [usersMap, setUsersMap] = useState<Record<string, UserProfile>>({});
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const REACTIONS = ['❤️', '👍', '😂', '🔥', '😮', '🙏'];
 
   // Voice Note Recorder
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -75,12 +88,18 @@ export default function ChatDetailScreen() {
 
   useEffect(() => {
     if (!id || !profile?.uid) return;
-    void getDoc(doc(db, 'chats', id)).then((snap) => {
+    let loadedPartner = false;
+    const unsubChat = onSnapshot(doc(db, 'chats', id), (snap) => {
       if (!snap.exists()) return;
-      const participants = (snap.data().participants || []) as string[];
+      const data = snap.data();
+      const participants = (data.participants || []) as string[];
       const other = participants.find((uid) => uid !== profile.uid);
-      if (other) {
+      if (other && !loadedPartner) {
+        loadedPartner = true;
         void fetchUserById(other).then(setPartner);
+      }
+      if (other && data.typingStatus) {
+        setPartnerTyping(Boolean(data.typingStatus[other]));
       }
     });
 
@@ -89,8 +108,33 @@ export default function ChatDetailScreen() {
       void markChatMessagesRead(id, profile.uid, msgs);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
     });
-    return () => unsub();
+    return () => {
+      unsubChat();
+      unsub();
+      if (id && profile?.uid) void setChatTypingStatus(id, profile.uid, false);
+    };
   }, [id, profile?.uid]);
+
+  useEffect(() => {
+    if (!forwardMsg || !profile?.uid) return;
+    const unsub = subscribeToUserChats(profile.uid, setMyChats);
+    void fetchAllUsers().then((list) => {
+      const m: Record<string, UserProfile> = {};
+      list.forEach((u) => { m[u.uid] = u; });
+      setUsersMap(m);
+    });
+    return () => unsub();
+  }, [forwardMsg, profile?.uid]);
+
+  const handleTextInputChange = (val: string) => {
+    setText(val);
+    if (!id || !profile?.uid) return;
+    void setChatTypingStatus(id, profile.uid, val.trim().length > 0);
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      if (id && profile?.uid) void setChatTypingStatus(id, profile.uid, false);
+    }, 3000);
+  };
 
   const visibleMessages = messages.filter(
     (m) => !(profile?.uid && m.deletedForMe?.includes(profile.uid))
@@ -284,7 +328,11 @@ export default function ChatDetailScreen() {
               )}
             </View>
             <Text style={styles.partnerSub}>
-              {isUserActuallyOnline(partner) ? 'Online now' : `@${partner?.username || 'member'}`}
+              {partnerTyping
+                ? 'typing...'
+                : isUserActuallyOnline(partner)
+                  ? 'Online now'
+                  : `@${partner?.username || 'member'}`}
             </Text>
           </View>
         </Pressable>
@@ -354,6 +402,28 @@ export default function ChatDetailScreen() {
                   )}
                   {mine && renderTicks(item)}
                 </View>
+
+                {item.reactions && Object.keys(item.reactions).length > 0 && !item.isDeleted && (
+                  <View style={styles.reactRow}>
+                    {Object.entries(item.reactions)
+                      .filter(([, uids]) => Array.isArray(uids) && uids.length > 0)
+                      .map(([emoji, uids]) => (
+                        <Pressable
+                          key={emoji}
+                          style={styles.reactPill}
+                          onPress={() =>
+                            id &&
+                            profile &&
+                            void toggleMessageReaction(id, item.id, profile.uid, emoji, uids.includes(profile.uid))
+                          }
+                        >
+                          <Text style={styles.reactTxt}>
+                            {emoji} {uids.length}
+                          </Text>
+                        </Pressable>
+                      ))}
+                  </View>
+                )}
               </Pressable>
             );
           }}
@@ -407,7 +477,7 @@ export default function ChatDetailScreen() {
                 placeholder={editingMsg ? 'Update message...' : 'Message...'}
                 placeholderTextColor={colors.textDim}
                 value={text}
-                onChangeText={setText}
+                onChangeText={handleTextInputChange}
                 multiline
               />
               {text.trim() ? (
@@ -497,6 +567,25 @@ export default function ChatDetailScreen() {
             <Text style={styles.attachTitle}>Message Options</Text>
             {selectedMsg && profile && id && (
               <>
+                <View style={styles.reactPicker}>
+                  {REACTIONS.map((emoji) => {
+                    const already = Boolean(selectedMsg.reactions?.[emoji]?.includes(profile.uid));
+                    return (
+                      <Pressable
+                        key={emoji}
+                        style={[styles.reactPickBtn, already && { backgroundColor: colors.brandSoft }]}
+                        onPress={() => {
+                          const mid = selectedMsg.id;
+                          setSelectedMsg(null);
+                          void Haptics.selectionAsync();
+                          void toggleMessageReaction(id, mid, profile.uid, emoji, already);
+                        }}
+                      >
+                        <Text style={{ fontSize: 21 }}>{emoji}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
                 <Pressable
                   style={styles.optRow}
                   onPress={() => {
@@ -508,6 +597,17 @@ export default function ChatDetailScreen() {
                 >
                   <Ionicons name="return-up-back" size={19} color={colors.cyan} />
                   <Text style={styles.optTxt}>Reply</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.optRow}
+                  onPress={() => {
+                    const m = selectedMsg;
+                    setSelectedMsg(null);
+                    setForwardMsg(m);
+                  }}
+                >
+                  <Ionicons name="arrow-redo-outline" size={19} color={colors.brandBright} />
+                  <Text style={styles.optTxt}>Forward Message</Text>
                 </Pressable>
                 {selectedMsg.type === 'image' && Boolean(selectedMsg.mediaUrl) && (
                   <>
@@ -576,6 +676,48 @@ export default function ChatDetailScreen() {
                 )}
               </>
             )}
+          </View>
+        </Pressable>
+      </Modal>
+
+      {/* Forward Message Modal */}
+      <Modal
+        visible={Boolean(forwardMsg)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setForwardMsg(null)}
+      >
+        <Pressable style={styles.attachBackdrop} onPress={() => setForwardMsg(null)}>
+          <View style={[styles.attachSheet, { paddingBottom: insets.bottom + 18, maxHeight: '65%' }]}>
+            <Text style={styles.attachTitle}>Forward to Conversation</Text>
+            <FlatList
+              data={myChats.filter((c) => c.id !== id)}
+              keyExtractor={(c) => c.id}
+              renderItem={({ item: chat }) => {
+                const otherUid = chat.participants.find((p) => p !== profile?.uid) || '';
+                const u = usersMap[otherUid];
+                return (
+                  <Pressable
+                    style={styles.optRow}
+                    onPress={async () => {
+                      if (!profile || !forwardMsg) return;
+                      const m = forwardMsg;
+                      setForwardMsg(null);
+                      await forwardChatMessage(chat.id, profile, m, otherUid);
+                      Alert.alert('Forwarded', `Sent to ${u?.fullName || 'chat'}.`);
+                    }}
+                  >
+                    <Avatar uri={u?.avatar} name={u?.fullName || 'Member'} size={34} />
+                    <Text style={styles.optTxt}>{u?.fullName || 'Conversation'}</Text>
+                  </Pressable>
+                );
+              }}
+              ListEmptyComponent={
+                <Text style={{ color: colors.textMuted, textAlign: 'center', paddingVertical: 16 }}>
+                  No other chats available.
+                </Text>
+              }
+            />
           </View>
         </Pressable>
       </Modal>
@@ -738,4 +880,23 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   optTxt: { color: colors.white, fontSize: 14.5, fontWeight: '700' },
+  reactRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 3 },
+  reactPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  reactTxt: { color: colors.white, fontSize: 11, fontWeight: '700' },
+  reactPicker: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: 8,
+    marginBottom: 4,
+    backgroundColor: colors.card,
+    borderRadius: 14,
+  },
+  reactPickBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
 });

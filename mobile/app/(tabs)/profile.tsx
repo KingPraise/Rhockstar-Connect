@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,9 +28,13 @@ import {
   getStardomInfo,
   isVerifiedUser,
 } from '../../src/lib/age';
+import { useGamificationStore } from '../../src/lib/gamification';
+import { getProfileTheme } from '../../src/lib/profileProgress';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { Avatar } from '../../src/components/Avatar';
 import { PostCard } from '../../src/components/PostCard';
+import { ProfileCompletionBanner } from '../../src/components/ProfileCompletionBanner';
+import { SubscriptionBanner } from '../../src/components/SubscriptionBanner';
 import { colors } from '../../src/theme/colors';
 
 export default function ProfileScreen() {
@@ -37,7 +42,8 @@ export default function ProfileScreen() {
   const { profile, unreadNotifications } = useAuthStore();
   const [posts, setPosts] = useState<Post[]>([]);
   const [savedPosts, setSavedPosts] = useState<Post[]>([]);
-  const [feedTab, setFeedTab] = useState<'posts' | 'saved'>('posts');
+  const [feedTab, setFeedTab] = useState<'posts' | 'about' | 'skills' | 'saved'>('posts');
+  const setStardomInfoOpen = useGamificationStore((s) => s.setStardomInfoOpen);
 
   useEffect(() => {
     if (!profile?.uid) return;
@@ -161,6 +167,8 @@ export default function ProfileScreen() {
 
   const displayedPosts = feedTab === 'posts' ? posts : savedPosts;
 
+  const theme = getProfileTheme(profile.profileTheme);
+
   return (
     <ScrollView
       style={styles.root}
@@ -168,9 +176,12 @@ export default function ProfileScreen() {
       showsVerticalScrollIndicator={false}
     >
       <LinearGradient
-        colors={['#4c1d95', '#1e1b4b', '#060916']}
+        colors={theme.colors}
         style={[styles.cover, { paddingTop: insets.top + 10 }]}
       >
+        {Boolean(profile.coverImage) && (
+          <Image source={{ uri: profile.coverImage }} style={StyleSheet.absoluteFill} contentFit="cover" />
+        )}
         <Pressable style={styles.gearBtn} onPress={() => router.push('/settings')}>
           <Ionicons name="settings-outline" size={20} color={colors.white} />
         </Pressable>
@@ -243,8 +254,8 @@ export default function ProfileScreen() {
           </View>
         )}
 
-        {/* Prominent Stardom Rank & XP Card */}
-        <Pressable style={styles.xpCard} onPress={() => router.push('/insights')}>
+        {/* Prominent Stardom Rank & XP Card (Tap to view full Tier Guide) */}
+        <Pressable style={styles.xpCard} onPress={() => setStardomInfoOpen(true)}>
           <View style={styles.xpTop}>
             <Ionicons name={stardom.current.icon} size={18} color={stardom.current.color} />
             <Text style={[styles.xpRank, { color: stardom.current.color }]}>
@@ -300,6 +311,11 @@ export default function ProfileScreen() {
         </View>
       </View>
 
+      <View style={{ paddingHorizontal: 14, marginTop: 12, gap: 10 }}>
+        <SubscriptionBanner />
+        <ProfileCompletionBanner />
+      </View>
+
       <View style={styles.menuCard}>
         {menuItems.map((item, idx) => (
           <Pressable
@@ -327,41 +343,93 @@ export default function ProfileScreen() {
       </View>
 
       <View style={styles.tabsRow}>
-        <Pressable
-          style={[styles.tabPill, feedTab === 'posts' && styles.tabPillActive]}
-          onPress={() => setFeedTab('posts')}
-        >
-          <Text style={[styles.tabText, feedTab === 'posts' && { color: colors.white }]}>
-            Your Posts ({posts.length})
-          </Text>
-        </Pressable>
-        <Pressable
-          style={[styles.tabPill, feedTab === 'saved' && styles.tabPillActive]}
-          onPress={() => setFeedTab('saved')}
-        >
-          <Ionicons
-            name="bookmark"
-            size={13}
-            color={feedTab === 'saved' ? colors.white : colors.textMuted}
-          />
-          <Text style={[styles.tabText, feedTab === 'saved' && { color: colors.white }]}>
-            Saved ({profile.savedPosts?.length || 0})
-          </Text>
-        </Pressable>
+        {(
+          [
+            { key: 'posts', label: `Posts (${posts.length})` },
+            { key: 'about', label: 'About' },
+            { key: 'skills', label: 'Skills' },
+            { key: 'saved', label: `Saved` },
+          ] as const
+        ).map((t) => (
+          <Pressable
+            key={t.key}
+            style={[styles.tabPill, feedTab === t.key && styles.tabPillActive]}
+            onPress={() => setFeedTab(t.key)}
+          >
+            <Text style={[styles.tabText, feedTab === t.key && { color: colors.white }]}>
+              {t.label}
+            </Text>
+          </Pressable>
+        ))}
       </View>
 
-      <View style={{ paddingHorizontal: 14, gap: 10 }}>
-        {displayedPosts.slice(0, 12).map((p, i) => (
-          <PostCard key={p.id} post={p} index={i} />
-        ))}
-        {displayedPosts.length === 0 && (
-          <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
-            {feedTab === 'posts'
-              ? "You haven't published any posts yet."
-              : 'No saved posts yet. Tap the bookmark icon on any post!'}
-          </Text>
-        )}
-      </View>
+      {feedTab === 'about' ? (
+        <View style={styles.aboutCard}>
+          <Text style={styles.aboutH}>About</Text>
+          <Text style={styles.aboutP}>{profile.bio || 'No bio added yet. Tap Edit Profile to tell your story.'}</Text>
+          {Boolean(profile.education) && (
+            <>
+              <Text style={styles.aboutH}>Education</Text>
+              <Text style={styles.aboutP}>{profile.education}</Text>
+            </>
+          )}
+          {Boolean(profile.website) && (
+            <Pressable onPress={() => void Linking.openURL(profile.website!.startsWith('http') ? profile.website! : `https://${profile.website}`)}>
+              <Text style={{ color: colors.cyan, fontSize: 13, fontWeight: '700' }}>🔗 {profile.website}</Text>
+            </Pressable>
+          )}
+          {profile.socialLinks && Object.values(profile.socialLinks).some(Boolean) && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+              {Object.entries(profile.socialLinks)
+                .filter(([, url]) => Boolean(url))
+                .map(([net, url]) => (
+                  <Pressable
+                    key={net}
+                    style={styles.skillChip}
+                    onPress={() => void Linking.openURL(url.startsWith('http') ? url : `https://${url}`)}
+                  >
+                    <Text style={{ color: colors.cyan, fontSize: 12, fontWeight: '700' }}>
+                      {net.toUpperCase()}
+                    </Text>
+                  </Pressable>
+                ))}
+            </View>
+          )}
+        </View>
+      ) : feedTab === 'skills' ? (
+        <View style={styles.aboutCard}>
+          <Text style={styles.aboutH}>Skills & Certifications</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+            {(profile.skills || []).map((s, i) => (
+              <View key={i} style={styles.skillChip}>
+                <Text style={{ color: colors.white, fontSize: 12, fontWeight: '700' }}>{s}</Text>
+              </View>
+            ))}
+            {(!profile.skills || profile.skills.length === 0) && (
+              <Text style={styles.aboutP}>Add your skills in Edit Profile → Pro Mode to boost job match scores.</Text>
+            )}
+          </View>
+          {profile.certifications && profile.certifications.length > 0 && (
+            <>
+              <Text style={[styles.aboutH, { marginTop: 8 }]}>Certifications</Text>
+              <Text style={styles.aboutP}>{profile.certifications.join(' • ')}</Text>
+            </>
+          )}
+        </View>
+      ) : (
+        <View style={{ paddingHorizontal: 14, gap: 10 }}>
+          {displayedPosts.slice(0, 12).map((p, i) => (
+            <PostCard key={p.id} post={p} index={i} />
+          ))}
+          {displayedPosts.length === 0 && (
+            <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
+              {feedTab === 'posts'
+                ? "You haven't published any posts yet."
+                : 'No saved posts yet. Tap the bookmark icon on any post!'}
+            </Text>
+          )}
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -410,5 +478,24 @@ const styles = StyleSheet.create({
   tabsRow: { flexDirection: 'row', gap: 8, marginHorizontal: 14, marginBottom: 10, marginTop: 2 },
   tabPill: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 9, borderRadius: 12, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
   tabPillActive: { backgroundColor: colors.brand, borderColor: colors.brandBright },
-  tabText: { color: colors.textMuted, fontSize: 12.5, fontWeight: '800' },
+  tabText: { color: colors.textMuted, fontSize: 11.5, fontWeight: '800' },
+  aboutCard: {
+    marginHorizontal: 14,
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 8,
+  },
+  aboutH: { color: colors.white, fontSize: 14, fontWeight: '800' },
+  aboutP: { color: colors.textSecondary, fontSize: 13, lineHeight: 19 },
+  skillChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
 });

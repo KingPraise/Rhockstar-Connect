@@ -40,6 +40,11 @@ export default function DatingSetupScreen() {
   const insets = useSafeAreaInsets();
   const { profile, setProfile } = useAuthStore();
   const [datingActive, setDatingActive] = useState(false);
+  const [incognito, setIncognito] = useState(false);
+  const [promptQ1, setPromptQ1] = useState('A fun fact about me');
+  const [promptA1, setPromptA1] = useState('');
+  const [promptQ2, setPromptQ2] = useState('My ideal first date');
+  const [promptA2, setPromptA2] = useState('');
   const [dob, setDob] = useState<Date>(new Date(2000, 0, 1));
   const [dobPicked, setDobPicked] = useState(false);
   const [dobModalOpen, setDobModalOpen] = useState(false);
@@ -60,6 +65,15 @@ export default function DatingSetupScreen() {
   useEffect(() => {
     if (!profile) return;
     setDatingActive(Boolean(profile.datingActive));
+    setIncognito(Boolean(profile.datingIncognito));
+    if (profile.datingPrompts?.[0]) {
+      setPromptQ1(profile.datingPrompts[0].prompt || 'A fun fact about me');
+      setPromptA1(profile.datingPrompts[0].answer || '');
+    }
+    if (profile.datingPrompts?.[1]) {
+      setPromptQ2(profile.datingPrompts[1].prompt || 'My ideal first date');
+      setPromptA2(profile.datingPrompts[1].answer || '');
+    }
     if (profile.dob) {
       const parsed = new Date(profile.dob);
       if (!Number.isNaN(parsed.getTime())) {
@@ -135,8 +149,14 @@ export default function DatingSetupScreen() {
         finalVoiceUrl = await uploadMediaToCloudinary(recordedVoiceUri, 'dating_voice', 'auto');
       }
       const datingPhotos = [...existingPhotos, ...uploaded];
+      const datingPrompts = [
+        ...(promptA1.trim() ? [{ prompt: promptQ1.trim(), answer: promptA1.trim() }] : []),
+        ...(promptA2.trim() ? [{ prompt: promptQ2.trim(), answer: promptA2.trim() }] : []),
+      ];
       const updates = {
         datingActive,
+        datingIncognito: incognito,
+        datingPrompts,
         ...(dobPicked ? { dob: formatDobIso(dob) } : {}),
         datingGoals: goal,
         datingInterests: interests.split(',').map((s) => s.trim()).filter(Boolean),
@@ -190,6 +210,17 @@ export default function DatingSetupScreen() {
               value={datingActive}
               onValueChange={setDatingActive}
               trackColor={{ true: colors.rose, false: '#334155' }}
+            />
+          </View>
+          <View style={[styles.switchRow, { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.label}>Incognito Mode</Text>
+              <Text style={styles.sub}>Hide from general discovery (only seen by people you like)</Text>
+            </View>
+            <Switch
+              value={incognito}
+              onValueChange={setIncognito}
+              trackColor={{ true: colors.brand, false: '#334155' }}
             />
           </View>
         </View>
@@ -261,6 +292,26 @@ export default function DatingSetupScreen() {
           onChangeText={setInterests}
           multiline
         />
+
+        <Text style={styles.section}>Dating Prompts (Q&A)</Text>
+        <View style={styles.card}>
+          <Text style={styles.fieldLabel}>{promptQ1}</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Share something memorable..."
+            placeholderTextColor={colors.textDim}
+            value={promptA1}
+            onChangeText={setPromptA1}
+          />
+          <Text style={[styles.fieldLabel, { marginTop: 10 }]}>{promptQ2}</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Coffee walk, rooftop dinner, cinema..."
+            placeholderTextColor={colors.textDim}
+            value={promptA2}
+            onChangeText={setPromptA2}
+          />
+        </View>
 
         <Text style={styles.section}>15s Voice Vibe Check</Text>
         <View style={styles.card}>

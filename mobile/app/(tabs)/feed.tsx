@@ -17,16 +17,21 @@ import {
   fetchAllUsers,
   fetchCommunities,
   sendConnectionRequest,
+  subscribeToActiveAds,
   subscribeToFeed,
+  type Advertisement,
   type Community,
   type Post,
 } from '../../src/lib/services';
+import { useGamificationStore } from '../../src/lib/gamification';
 import { getStardomInfo, isVerifiedUser } from '../../src/lib/age';
 import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { useSmartScrollChrome } from '../../src/store/useChromeStore';
 import { BrandHeader } from '../../src/components/BrandHeader';
 import { Avatar } from '../../src/components/Avatar';
 import { PostCard } from '../../src/components/PostCard';
+import { SponsoredAdCard } from '../../src/components/SponsoredAdCard';
+import { SubscriptionBanner } from '../../src/components/SubscriptionBanner';
 import { PostSkeletonList } from '../../src/components/Skeleton';
 import { colors } from '../../src/theme/colors';
 
@@ -34,7 +39,9 @@ export default function FeedScreen() {
   const { profile } = useAuthStore();
   const { onScroll, showChrome } = useSmartScrollChrome();
   const [posts, setPosts] = useState<Post[]>([]);
+  const [activeAds, setActiveAds] = useState<Advertisement[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
+  const setStardomInfoOpen = useGamificationStore((s) => s.setStardomInfoOpen);
   const [suggested, setSuggested] = useState<UserProfile[]>([]);
   const [sentTo, setSentTo] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -47,7 +54,11 @@ export default function FeedScreen() {
       setLoading(false);
       setRefreshing(false);
     });
-    return () => unsub();
+    const unsubAds = subscribeToActiveAds(setActiveAds);
+    return () => {
+      unsub();
+      unsubAds();
+    };
   }, [limitCount]);
 
   useEffect(() => {
@@ -88,6 +99,7 @@ export default function FeedScreen() {
 
   const renderHubHeader = () => (
     <View style={{ gap: 10 }}>
+      <SubscriptionBanner />
       {/* Rhockstar Feed Hub Card (Matching PWA Screenshot!) */}
       <LinearGradient colors={['rgba(76,29,149,0.52)', 'rgba(19,28,49,0.94)']} style={styles.hubCard}>
         <View style={styles.hubTitleRow}>
@@ -136,8 +148,8 @@ export default function FeedScreen() {
           )}
         </ScrollView>
 
-        {/* Rank & XP Strip (Restored!) */}
-        <Pressable style={styles.rankStrip} onPress={() => router.push('/insights')}>
+        {/* Rank & XP Strip (Restored! Tap for Stardom Tier Guide) */}
+        <Pressable style={styles.rankStrip} onPress={() => setStardomInfoOpen(true)}>
           <Ionicons name={stardom.current.icon} size={15} color={stardom.current.color} />
           <Text style={[styles.rankLbl, { color: stardom.current.color }]}>
             {stardom.current.rank}
@@ -264,7 +276,18 @@ export default function FeedScreen() {
             }
           }}
           onEndReachedThreshold={0.4}
-          renderItem={({ item, index }) => <PostCard post={item} index={index} />}
+          renderItem={({ item, index }) => {
+            const adToShow =
+              activeAds.length > 0 && index > 0 && (index + 1) % 5 === 0
+                ? activeAds[Math.floor(index / 5) % activeAds.length]
+                : null;
+            return (
+              <View style={{ gap: 10 }}>
+                <PostCard post={item} index={index} />
+                {adToShow && <SponsoredAdCard ad={adToShow} />}
+              </View>
+            );
+          }}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Ionicons name="newspaper-outline" size={44} color={colors.textDim} />

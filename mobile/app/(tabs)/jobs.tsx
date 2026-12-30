@@ -25,6 +25,8 @@ import {
   type JobApplication,
   type JobListing,
 } from '../../src/lib/services';
+import { router } from 'expo-router';
+import { calculateProfileProgress } from '../../src/lib/profileProgress';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { useSmartScrollChrome } from '../../src/store/useChromeStore';
 import { BrandHeader } from '../../src/components/BrandHeader';
@@ -75,7 +77,7 @@ export default function JobsScreen() {
     });
   }, [jobs, filter, search]);
 
-  const handleApply = async () => {
+  const submitApplicationNow = async () => {
     if (!profile || !selectedJob || selectedJob.status === 'filled') return;
     setApplying(true);
     try {
@@ -102,6 +104,30 @@ export default function JobsScreen() {
     } finally {
       setApplying(false);
     }
+  };
+
+  const handleApply = async () => {
+    if (!profile || !selectedJob || selectedJob.status === 'filled') return;
+    const { percentage, missing } = calculateProfileProgress(profile);
+    if (percentage < 60) {
+      Alert.alert(
+        `Profile ${percentage}% Complete`,
+        `Employers prefer complete profiles. Missing: ${missing.slice(0, 3).join(', ')}.`,
+        [
+          {
+            text: 'Update Profile',
+            onPress: () => {
+              setSelectedJob(null);
+              router.push('/edit-profile');
+            },
+          },
+          { text: 'Apply Anyway', onPress: () => void submitApplicationNow() },
+          { text: 'Cancel', style: 'cancel' },
+        ]
+      );
+      return;
+    }
+    await submitApplicationNow();
   };
 
   const handleOwnerAction = async (job: JobListing) => {

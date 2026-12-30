@@ -170,6 +170,18 @@ export default function SettingsScreen() {
             colors={['#e11d48', '#be123c']}
           />
         </View>
+
+        <Text style={styles.section}>Legal & Policies</Text>
+        <View style={styles.card}>
+          <Pressable style={styles.row} onPress={() => router.push('/privacy' as never)}>
+            <Text style={styles.label}>Privacy Policy</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
+          </Pressable>
+          <Pressable style={[styles.row, styles.borderTop]} onPress={() => router.push('/terms' as never)}>
+            <Text style={styles.label}>Terms of Service</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
+          </Pressable>
+        </View>
       </ScrollView>
     </View>
   );

@@ -17,6 +17,7 @@ import { router } from 'expo-router';
 import { uploadMediaToCloudinary } from '../src/lib/api';
 import { updateUserProfile } from '../src/lib/services';
 import { formatDobIso } from '../src/lib/age';
+import { PROFILE_THEMES } from '../src/lib/profileProgress';
 import { useAuthStore } from '../src/store/useAuthStore';
 import { Avatar } from '../src/components/Avatar';
 import { DatePickerModal } from '../src/components/DatePickerModal';
@@ -40,6 +41,8 @@ export default function EditProfileScreen() {
   const [dobPicked, setDobPicked] = useState(false);
   const [dobOpen, setDobOpen] = useState(false);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const [coverUri, setCoverUri] = useState<string | null>(null);
+  const [profileTheme, setProfileTheme] = useState<string>('default');
 
   // Professional Mode
   const [isProfessional, setIsProfessional] = useState(false);
@@ -94,6 +97,7 @@ export default function EditProfileScreen() {
     setGithub(profile.socialLinks?.github || '');
     setInstagram(profile.socialLinks?.instagram || '');
     setVisibility(profile.visibility || 'public');
+    setProfileTheme(profile.profileTheme || 'default');
   }, [profile?.uid]);
 
   const pickAvatar = async () => {
@@ -124,14 +128,32 @@ export default function EditProfileScreen() {
     }
   };
 
+  const pickCover = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [16, 7],
+      quality: 0.8,
+    });
+    if (!res.canceled && res.assets[0]?.uri) {
+      setCoverUri(res.assets[0].uri);
+    }
+  };
+
   const handleSave = async () => {
     if (!profile) return;
     setSaving(true);
     try {
       let avatar = profile.avatar;
+      let coverImage = profile.coverImage;
       let resumeUrl = profile.resumeUrl;
       if (avatarUri) {
         avatar = await uploadMediaToCloudinary(avatarUri, 'avatars', 'image');
+      }
+      if (coverUri) {
+        coverImage = await uploadMediaToCloudinary(coverUri, 'covers', 'image');
       }
       if (resumeFile) {
         resumeUrl = await uploadMediaToCloudinary(
@@ -168,7 +190,9 @@ export default function EditProfileScreen() {
           instagram: instagram.trim(),
         },
         visibility,
+        profileTheme,
         ...(avatar ? { avatar } : {}),
+        ...(coverImage ? { coverImage } : {}),
         ...(resumeUrl ? { resumeUrl } : {}),
       };
 
@@ -221,6 +245,42 @@ export default function EditProfileScreen() {
               <Avatar uri={avatarUri || profile?.avatar} name={fullName || 'Member'} size={86} borderColor={colors.brand} />
               <Text style={styles.changePhoto}>Change Profile Photo</Text>
             </Pressable>
+
+            <Pressable style={styles.cvBtn} onPress={() => void pickCover()}>
+              <Ionicons name="image-outline" size={18} color={colors.cyan} />
+              <Text style={{ color: colors.cyan, fontWeight: '700', fontSize: 13 }}>
+                {coverUri ? 'New Cover Selected ✓' : profile?.coverImage ? 'Change Cover Photo' : 'Upload Cover Photo'}
+              </Text>
+            </Pressable>
+
+            <Text style={styles.label}>Profile Theme</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {Object.entries(PROFILE_THEMES).map(([key, th]) => {
+                const active = profileTheme === key;
+                return (
+                  <Pressable
+                    key={key}
+                    onPress={() => setProfileTheme(key)}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingHorizontal: 11,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: active ? `${th.accent}33` : colors.card,
+                      borderWidth: 1,
+                      borderColor: active ? th.accent : colors.border,
+                    }}
+                  >
+                    <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: th.accent }} />
+                    <Text style={{ color: active ? colors.white : colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+                      {th.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
             <Text style={styles.label}>Full Name</Text>
             <TextInput style={styles.input} value={fullName} onChangeText={setFullName} placeholderTextColor={colors.textDim} />

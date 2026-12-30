@@ -23,6 +23,7 @@ import { useAuthStore, type UserProfile } from '../src/store/useAuthStore';
 import { Avatar } from '../src/components/Avatar';
 import { GradientButton } from '../src/components/GradientButton';
 import { VideoPostPlayer } from '../src/components/VideoPostPlayer';
+import { PhotoEditorModal } from '../src/components/PhotoEditorModal';
 import { colors } from '../src/theme/colors';
 
 const DRAFT_KEY = 'rhockstar_mobile_post_draft';
@@ -33,6 +34,7 @@ export default function ComposerScreen() {
   const { profile } = useAuthStore();
   const [content, setContent] = useState('');
   const [images, setImages] = useState<string[]>([]);
+  const [editingImgIdx, setEditingImgIdx] = useState<number | null>(null);
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [docFile, setDocFile] = useState<{ uri: string; name: string; mime?: string } | null>(null);
   const [showPoll, setShowPoll] = useState(mode === 'poll');
@@ -302,7 +304,15 @@ export default function ComposerScreen() {
             <View style={styles.imgGrid}>
               {images.map((uri, i) => (
                 <View key={`${uri}-${i}`} style={styles.imgBox}>
-                  <Image source={{ uri }} style={styles.img} contentFit="cover" />
+                  <Pressable style={{ flex: 1 }} onPress={() => setEditingImgIdx(i)}>
+                    <Image source={{ uri }} style={styles.img} contentFit="cover" />
+                  </Pressable>
+                  <Pressable
+                    style={[styles.removeImg, { left: 6, right: undefined, backgroundColor: 'rgba(139,92,246,0.88)' }]}
+                    onPress={() => setEditingImgIdx(i)}
+                  >
+                    <Ionicons name="pencil" size={12} color={colors.white} />
+                  </Pressable>
                   <Pressable
                     style={styles.removeImg}
                     onPress={() => setImages((p) => p.filter((_, idx) => idx !== i))}
@@ -378,6 +388,16 @@ export default function ComposerScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+
+      <PhotoEditorModal
+        visible={editingImgIdx !== null}
+        uri={editingImgIdx !== null ? images[editingImgIdx] : null}
+        onSave={(editedUri) => {
+          if (editingImgIdx === null) return;
+          setImages((prev) => prev.map((u, idx) => (idx === editingImgIdx ? editedUri : u)));
+        }}
+        onClose={() => setEditingImgIdx(null)}
+      />
     </View>
   );
 }

@@ -60,7 +60,14 @@ export default function CompaniesScreen() {
         keyExtractor={(c) => c.uid}
         contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 24 }]}
         renderItem={({ item }) => (
-          <Pressable style={styles.card} onPress={() => router.push(`/user/${item.uid}`)}>
+          <Pressable
+            style={styles.card}
+            onPress={() =>
+              router.push(
+                item.username ? (`/company/${item.username}` as never) : (`/user/${item.uid}` as never)
+              )
+            }
+          >
             <Avatar uri={item.avatar} name={item.fullName} size={46} borderColor={colors.cyan} />
             <View style={{ flex: 1 }}>
               <Text style={styles.name} numberOfLines={1}>{item.fullName}</Text>

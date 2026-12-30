@@ -16,6 +16,11 @@ import {
   resolveNotificationRoute,
 } from '../src/lib/notifications';
 import { AnimatedSplash } from '../src/components/AnimatedSplash';
+import { InAppNotificationBanner } from '../src/components/InAppNotificationBanner';
+import { OfflineBanner } from '../src/components/OfflineBanner';
+import { LevelUpModal } from '../src/components/LevelUpModal';
+import { StardomInfoModal } from '../src/components/StardomInfoModal';
+import { checkDailyStreak } from '../src/lib/gamification';
 import { colors } from '../src/theme/colors';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -78,11 +83,12 @@ export default function RootLayout() {
         setUnreadNotifications(items.filter((n) => !n.read).length);
       });
 
-      // Mark user online immediately on auth active
+      // Mark user online immediately on auth active & check daily streak
       void updateDoc(doc(db, 'users', firebaseUser.uid), {
         isOnline: true,
         lastSeen: serverTimestamp(),
       }).catch(() => {});
+      void checkDailyStreak(firebaseUser.uid);
     });
 
     // Real AppState presence heartbeat (fixes stale false online status!)
@@ -169,7 +175,15 @@ export default function RootLayout() {
             <Stack.Screen name="companies" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="resources" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="admin" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="privacy" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="terms" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="company/[username]" options={{ animation: 'slide_from_right' }} />
           </Stack>
+
+          <OfflineBanner />
+          <InAppNotificationBanner />
+          <LevelUpModal />
+          <StardomInfoModal />
 
           {!splashDone && (
             <AnimatedSplash

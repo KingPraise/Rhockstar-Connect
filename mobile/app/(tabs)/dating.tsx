@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -20,6 +21,7 @@ import {
   blockUser,
   fetchDatingMatches,
   fetchDatingProspects,
+  fetchInterestedUsers,
   getOrCreateChat,
   recordDatingSwipe,
 } from '../../src/lib/services';
@@ -41,9 +43,11 @@ export default function DatingScreen() {
   const insets = useSafeAreaInsets();
   const { profile, setProfile } = useAuthStore();
   const { onScroll } = useSmartScrollChrome();
-  const [tab, setTab] = useState<'discover' | 'matches'>('discover');
+  const [tab, setTab] = useState<'discover' | 'interested' | 'matches'>('discover');
   const [prospects, setProspects] = useState<UserProfile[]>([]);
+  const [interested, setInterested] = useState<UserProfile[]>([]);
   const [matches, setMatches] = useState<UserProfile[]>([]);
+  const [locationFilter, setLocationFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [inspecting, setInspecting] = useState<UserProfile | null>(null);
   const [photoIdx, setPhotoIdx] = useState(0);
@@ -62,11 +66,13 @@ export default function DatingScreen() {
       return;
     }
     setLoading(true);
-    const [pList, mList] = await Promise.all([
+    const [pList, iList, mList] = await Promise.all([
       fetchDatingProspects(profile.uid, profile.blockedUsers || []),
+      fetchInterestedUsers(profile.uid, profile.blockedUsers || []),
       fetchDatingMatches(profile.uid),
     ]);
     setProspects(pList);
+    setInterested(iList);
     setMatches(mList);
     setLoading(false);
   };
@@ -83,6 +89,7 @@ export default function DatingScreen() {
         : Haptics.ImpactFeedbackStyle.Light
     );
     setProspects((prev) => prev.filter((p) => p.uid !== target.uid));
+    setInterested((prev) => prev.filter((p) => p.uid !== target.uid));
     setInspecting(null);
     const res = await recordDatingSwipe(profile, target, action);
     if (res.isMatch) {
@@ -129,7 +136,7 @@ export default function DatingScreen() {
 
       <View style={styles.topControls}>
         <View style={styles.tabs}>
-          {(['discover', 'matches'] as const).map((t) => {
+          {(['discover', 'interested', 'matches'] as const).map((t) => {
             const active = tab === t;
             return (
               <Pressable
@@ -138,12 +145,16 @@ export default function DatingScreen() {
                 style={[styles.tabBtn, active && styles.tabBtnActive]}
               >
                 <Ionicons
-                  name={t === 'discover' ? 'flame' : 'heart'}
-                  size={15}
+                  name={t === 'discover' ? 'flame' : t === 'interested' ? 'sparkles' : 'heart'}
+                  size={14}
                   color={active ? colors.white : colors.textMuted}
                 />
-                <Text style={[styles.tabText, active && { color: colors.white }]}>
-                  {t === 'discover' ? `Discover (${prospects.length})` : `Matches (${matches.length})`}
+                <Text style={[styles.tabText, active && { color: colors.white }]} numberOfLines={1}>
+                  {t === 'discover'
+                    ? `Discover`
+                    : t === 'interested'
+                      ? `Likes (${interested.length})`
+                      : `Matches (${matches.length})`}
                 </Text>
               </Pressable>
             );
@@ -154,6 +165,24 @@ export default function DatingScreen() {
           <Ionicons name="options-outline" size={18} color={colors.white} />
         </Pressable>
       </View>
+
+      {tab === 'discover' && (
+        <View style={styles.locFilterWrap}>
+          <Ionicons name="search" size={15} color={colors.textDim} />
+          <TextInput
+            style={styles.locFilterInput}
+            placeholder="Filter by state or city (e.g. Lagos, Abuja)..."
+            placeholderTextColor={colors.textDim}
+            value={locationFilter}
+            onChangeText={setLocationFilter}
+          />
+          {Boolean(locationFilter) && (
+            <Pressable onPress={() => setLocationFilter('')}>
+              <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+            </Pressable>
+          )}
+        </View>
+      )}
 
       {!hasLocation && (
         <Pressable style={styles.locBanner} onPress={() => router.push('/dating-setup')}>
@@ -173,7 +202,11 @@ export default function DatingScreen() {
         </View>
       ) : tab === 'discover' ? (
         <FlatList
-          data={prospects}
+          data={prospects.filter((p) => {
+            if (p.datingIncognito) return false;
+            if (!locationFilter.trim()) return true;
+            return formatLocation(p.location).toLowerCase().includes(locationFilter.trim().toLowerCase());
+          })}
           numColumns={2}
           keyExtractor={(item) => item.uid}
           onScroll={onScroll}
@@ -270,6 +303,44 @@ export default function DatingScreen() {
                 colors={gradients.dating}
                 style={{ marginTop: 14, minWidth: 180 }}
               />
+            </View>
+          }
+        />
+      ) : tab === 'interested' ? (
+        <FlatList
+          data={interested}
+          keyExtractor={(m) => m.uid}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: insets.bottom + 84 }}
+          renderItem={({ item }) => (
+            <Pressable
+              style={styles.matchRow}
+              onPress={() => {
+                setPhotoIdx(0);
+                setInspecting(item);
+              }}
+            >
+              <Avatar uri={item.avatar} name={item.fullName} size={50} borderColor={colors.amber} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.matchName}>{item.fullName}</Text>
+                <Text style={styles.matchSub}>
+                  Liked your profile • {formatLocation(item.location) || `@${item.username}`}
+                </Text>
+              </View>
+              <Pressable
+                style={[styles.miniLike, { flex: 0, paddingHorizontal: 14 }]}
+                onPress={() => void handleAction(item, 'like')}
+              >
+                <Text style={{ color: colors.white, fontSize: 12, fontWeight: '800' }}>Match</Text>
+              </Pressable>
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Ionicons name="sparkles-outline" size={44} color={colors.textDim} />
+              <Text style={styles.emptyTitle}>No incoming likes yet</Text>
+              <Text style={styles.emptySub}>Add dating photos & a 15s Voice Vibe Check to get more likes!</Text>
             </View>
           }
         />
@@ -408,6 +479,16 @@ export default function DatingScreen() {
                   </View>
                 )}
                 {Boolean(inspecting.bio) && <Text style={styles.inspBio}>{inspecting.bio}</Text>}
+                {inspecting.datingPrompts && inspecting.datingPrompts.length > 0 && (
+                  <View style={{ gap: 8 }}>
+                    {inspecting.datingPrompts.map((pr, idx) => (
+                      <View key={idx} style={styles.promptCard}>
+                        <Text style={styles.promptQ}>{pr.prompt}</Text>
+                        <Text style={styles.promptA}>{pr.answer}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
                 {(inspecting.datingIcebreaker?.audioUrl || inspecting.datingVoiceIntro) && (
                   <VoiceNotePlayer
                     url={inspecting.datingIcebreaker?.audioUrl || inspecting.datingVoiceIntro!}
@@ -593,4 +674,28 @@ const styles = StyleSheet.create({
   matchModal: { width: '100%', backgroundColor: colors.surface, borderRadius: 24, padding: 24, alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(244,63,94,0.4)' },
   matchTitle: { color: colors.white, fontSize: 26, fontWeight: '900' },
   matchDesc: { color: colors.textSecondary, fontSize: 14, textAlign: 'center' },
+  locFilterWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 14,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.input,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  locFilterInput: { flex: 1, color: colors.white, fontSize: 13 },
+  promptCard: {
+    backgroundColor: colors.card,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 4,
+  },
+  promptQ: { color: colors.rose, fontSize: 11.5, fontWeight: '800', textTransform: 'uppercase' },
+  promptA: { color: colors.white, fontSize: 14, lineHeight: 20 },
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -32,6 +33,9 @@ export default function EmployerScreen() {
   const [salary, setSalary] = useState('');
   const [description, setDescription] = useState('');
   const [posting, setPosting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importing, setImporting] = useState(false);
 
   const load = async () => {
     if (!profile?.uid) return;
@@ -73,6 +77,55 @@ export default function EmployerScreen() {
     }
   };
 
+  const handleBulkImport = async () => {
+    if (!profile || !importText.trim()) return;
+    setImporting(true);
+    try {
+      let items: Array<{ title: string; location: string; salary?: string; description: string }> = [];
+      const raw = importText.trim();
+      if (raw.startsWith('[')) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) items = parsed;
+      } else {
+        items = raw
+          .split('\n')
+          .map((l) => l.split('|').map((s) => s.trim()))
+          .filter((p) => p[0] && p[1])
+          .map((p) => ({
+            title: p[0],
+            location: p[1],
+            salary: p[2] || 'Competitive',
+            description: p[3] || p[0],
+          }));
+      }
+      if (items.length === 0) {
+        Alert.alert('Invalid Format', 'Paste JSON array or lines formatted as: Title | Location | Salary | Description');
+        return;
+      }
+      for (const item of items.slice(0, 15)) {
+        await createJobListing(
+          {
+            title: item.title,
+            company: company.trim() || profile.fullName,
+            location: item.location,
+            type: 'Full-time',
+            salary: item.salary || 'Competitive',
+            description: item.description || item.title,
+          },
+          profile.uid
+        );
+      }
+      setImportText('');
+      setImportOpen(false);
+      await load();
+      Alert.alert('Imported!', `Published ${Math.min(items.length, 15)} job listing(s).`);
+    } catch (err) {
+      Alert.alert('Import Failed', (err as Error).message || 'Could not parse job data.');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <View style={styles.header}>
@@ -80,7 +133,9 @@ export default function EmployerScreen() {
           <Ionicons name="arrow-back" size={20} color={colors.white} />
         </Pressable>
         <Text style={styles.title}>Employer Job Manager</Text>
-        <View style={{ width: 32 }} />
+        <Pressable onPress={() => setImportOpen(true)} style={{ padding: 6 }}>
+          <Ionicons name="cloud-upload-outline" size={20} color={colors.cyan} />
+        </Pressable>
       </View>
 
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]}>
@@ -152,6 +207,31 @@ export default function EmployerScreen() {
           </View>
         ))}
       </ScrollView>
+
+      <Modal visible={importOpen} transparent animationType="slide" onRequestClose={() => setImportOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.78)', justifyContent: 'flex-end' }}>
+          <View style={{ backgroundColor: colors.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, gap: 12 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={styles.title}>Bulk Import Jobs</Text>
+              <Pressable onPress={() => setImportOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.white} />
+              </Pressable>
+            </View>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+              Paste lines as: Title | Location | Salary | Description (or a JSON array)
+            </Text>
+            <TextInput
+              style={[styles.input, { minHeight: 130, textAlignVertical: 'top' }]}
+              multiline
+              placeholder="Frontend Dev | Lagos Remote | ₦500k | Build React apps"
+              placeholderTextColor={colors.textDim}
+              value={importText}
+              onChangeText={setImportText}
+            />
+            <GradientButton title="Import Vacancies" onPress={handleBulkImport} loading={importing} colors={['#0284c7', '#38bdf8']} />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

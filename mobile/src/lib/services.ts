@@ -19,6 +19,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { dispatchPushNotification, uploadMediaToCloudinary } from './api';
+import { awardUserXP } from './gamification';
 import { toMillis } from './age';
 import type { UserProfile } from '../store/useAuthStore';
 
@@ -175,6 +176,7 @@ export interface ChatMessage {
   isEdited?: boolean;
   isDeleted?: boolean;
   deletedForMe?: string[];
+  reactions?: Record<string, string[]>;
   createdAt: unknown;
 }
 
@@ -421,7 +423,9 @@ export async function createNativePost(params: {
 
     void updateDoc(doc(db, 'users', params.profile.uid), {
       'stats.posts': increment(1),
+      postsCount: increment(1),
     }).catch(() => {});
+    void awardUserXP(params.profile.uid, 'create_post');
 
     return { success: true, postId: postRef.id };
   } catch (err) {
@@ -485,6 +489,7 @@ export async function addCommentToPost(
     comments: arrayUnion(comment),
     commentsCount: increment(1),
   });
+  void awardUserXP(currentUser.uid, 'community_comment');
 
   if (post.userId !== currentUser.uid) {
     void createNotification({
@@ -777,6 +782,123 @@ export async function deleteAdCampaign(adId: string) {
   await deleteDoc(doc(db, 'advertisements', adId));
 }
 
+export function subscribeToActiveAds(cb: (ads: Advertisement[]) => void) {
+  const q = query(collection(db, 'advertisements'), where('status', '==', 'active'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const now = Date.now();
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }) as Advertisement & { expiresAt?: unknown })
+        .filter((ad) => !ad.expiresAt || toMillis(ad.expiresAt) > now);
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function trackAdImpression(adId: string) {
+  await updateDoc(doc(db, 'advertisements', adId), { viewsCount: increment(1) }).catch(() => {});
+}
+
+export async function trackAdClick(adId: string) {
+  await updateDoc(doc(db, 'advertisements', adId), { clicksCount: increment(1) }).catch(() => {});
+}
+
+export async function fetchInterestedUsers(
+  currentUid: string,
+  blockedIds: string[] = []
+): Promise<UserProfile[]> {
+  try {
+    const [likesSnap, matches] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'dating_interactions'),
+          where('toUserId', '==', currentUid),
+          where('action', '==', 'like')
+        )
+      ),
+      fetchDatingMatches(currentUid),
+    ]);
+    const exclude = new Set<string>([currentUid, ...blockedIds, ...matches.map((m) => m.uid)]);
+    const likerIds = new Set<string>();
+    likesSnap.forEach((d) => {
+      const from = d.data().fromUserId;
+      if (typeof from === 'string' && !exclude.has(from)) likerIds.add(from);
+    });
+    const profiles = await Promise.all(Array.from(likerIds).map((uid) => fetchUserById(uid)));
+    return profiles.filter((p): p is UserProfile => Boolean(p && !p.isBanned));
+  } catch {
+    return [];
+  }
+}
+
+export async function setChatTypingStatus(chatId: string, uid: string, isTyping: boolean) {
+  await updateDoc(doc(db, 'chats', chatId), { [`typingStatus.${uid}`]: isTyping }).catch(() => {});
+}
+
+export async function toggleMessageReaction(
+  chatId: string,
+  messageId: string,
+  uid: string,
+  emoji: string,
+  alreadyReacted: boolean
+) {
+  await updateDoc(doc(db, `chats/${chatId}/messages`, messageId), {
+    [`reactions.${emoji}`]: alreadyReacted ? arrayRemove(uid) : arrayUnion(uid),
+  }).catch(() => {});
+}
+
+export async function forwardChatMessage(
+  targetChatId: string,
+  sender: UserProfile,
+  msg: ChatMessage,
+  recipientId?: string
+) {
+  const cleanText = msg.text ? `↩️ Forwarded: ${msg.text}` : '↩️ Forwarded media';
+  await addDoc(collection(db, `chats/${targetChatId}/messages`), {
+    chatId: targetChatId,
+    senderId: sender.uid,
+    text: cleanText,
+    type: msg.mediaUrl ? msg.type || 'image' : 'text',
+    ...(msg.mediaUrl ? { mediaUrl: msg.mediaUrl } : {}),
+    ...(msg.documentName ? { documentName: msg.documentName } : {}),
+    createdAt: serverTimestamp(),
+    status: 'sent',
+  });
+  await updateDoc(doc(db, 'chats', targetChatId), {
+    lastMessage: cleanText.slice(0, 80),
+    lastMessageTime: serverTimestamp(),
+    ...(recipientId ? { [`unreadCount.${recipientId}`]: increment(1) } : {}),
+  }).catch(() => {});
+}
+
+export async function joinCommunity(communityId: string, uid: string) {
+  await updateDoc(doc(db, 'communities', communityId), {
+    members: arrayUnion(uid),
+    membersCount: increment(1),
+  }).catch(() => {});
+  void awardUserXP(uid, 'join_community');
+}
+
+export async function leaveCommunity(communityId: string, uid: string) {
+  await updateDoc(doc(db, 'communities', communityId), {
+    members: arrayRemove(uid),
+    membersCount: increment(-1),
+  }).catch(() => {});
+}
+
+export async function updateUserSubscriptionAdmin(
+  uid: string,
+  tier: 'free' | 'pro' | 'elite'
+) {
+  const status = tier === 'free' ? 'inactive' : 'active';
+  await updateDoc(doc(db, 'users', uid), {
+    subscriptionTier: tier,
+    subscriptionStatus: status,
+  });
+}
+
 export async function applyForJobListing(
   job: JobListing,
   applicant: UserProfile,
@@ -1015,6 +1137,7 @@ export async function sendChatMessage(params: {
     deletedFor: arrayRemove(params.sender.uid, ...(params.recipientId ? [params.recipientId] : [])),
     ...(params.recipientId ? { [`unreadCount.${params.recipientId}`]: increment(1) } : {}),
   }).catch(() => {});
+  void awardUserXP(params.sender.uid, 'send_message');
 
   if (params.recipientId && params.recipientId !== params.sender.uid) {
     void createNotification({
@@ -1160,23 +1283,41 @@ export function subscribeToCommunityMessages(communityId: string, cb: (msgs: Cha
 export async function sendCommunityMessage(
   communityId: string,
   sender: UserProfile,
-  text: string
+  text: string,
+  media?: { imageUri?: string; audioUri?: string; documentUri?: string; documentName?: string; documentMime?: string }
 ) {
+  let mediaUrl: string | undefined;
+  let type: 'text' | 'image' | 'audio' | 'document' = 'text';
+  if (media?.imageUri) {
+    mediaUrl = await uploadMediaToCloudinary(media.imageUri, 'messages', 'image');
+    type = 'image';
+  } else if (media?.audioUri) {
+    mediaUrl = await uploadMediaToCloudinary(media.audioUri, 'messages', 'auto', undefined, `voice_${Date.now()}.m4a`, 'audio/mp4');
+    type = 'audio';
+  } else if (media?.documentUri) {
+    mediaUrl = await uploadMediaToCloudinary(media.documentUri, 'messages', 'auto', undefined, media.documentName, media.documentMime);
+    type = 'document';
+  }
   const cleanText = text.trim();
-  if (!cleanText) return;
+  if (!cleanText && !mediaUrl) return;
   await addDoc(collection(db, `communities/${communityId}/messages`), {
     communityId,
     senderId: sender.uid,
     senderName: sender.fullName || sender.username,
     senderAvatar: sender.avatar || '',
     text: cleanText,
-    type: 'text',
+    type,
+    ...(mediaUrl ? { mediaUrl } : {}),
+    ...(media?.documentName ? { documentName: media.documentName } : {}),
     createdAt: serverTimestamp(),
   });
+  const preview =
+    type === 'image' ? '📷 Photo' : type === 'audio' ? '🎤 Voice note' : type === 'document' ? `📎 ${media?.documentName || 'Document'}` : cleanText.slice(0, 60);
   await updateDoc(doc(db, 'communities', communityId), {
-    lastMessage: `${sender.fullName?.split(' ')[0] || 'Member'}: ${cleanText.slice(0, 60)}`,
+    lastMessage: `${sender.fullName?.split(' ')[0] || 'Member'}: ${preview}`,
     lastMessageTime: serverTimestamp(),
   }).catch(() => {});
+  void awardUserXP(sender.uid, 'send_message');
 }
 
 // -------------------- FOLLOWS & SAFETY --------------------
