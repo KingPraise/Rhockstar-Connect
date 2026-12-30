@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
-  Dimensions,
   FlatList,
   Linking,
+  Modal,
   Pressable,
   Share,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -24,14 +26,17 @@ import Animated, {
 import {
   blockUser,
   deletePostById,
+  fetchUserById,
   toggleLikePost,
   toggleSavePost,
+  updatePostContent,
   voteOnPoll,
   type Post,
 } from '../lib/services';
+import { saveMediaToGallery } from '../lib/download';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { useAuthStore } from '../store/useAuthStore';
+import { useAuthStore, type UserProfile } from '../store/useAuthStore';
 import { timeAgo } from '../lib/age';
 import { colors } from '../theme/colors';
 import { Avatar } from './Avatar';
@@ -39,7 +44,6 @@ import { ImageViewerModal } from './ImageViewerModal';
 import { ReportModal } from './ReportModal';
 import { VideoPostPlayer } from './VideoPostPlayer';
 
-const CARD_MEDIA_W = Dimensions.get('window').width - 28;
 const TRUNCATE_CHAR_THRESHOLD = 135;
 
 export function PostCard({
@@ -53,13 +57,22 @@ export function PostCard({
 }) {
   const { profile, setProfile } = useAuthStore();
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
-  const [photoIdx, setPhotoIdx] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
+  // Edit Post state
+  const [editOpen, setEditOpen] = useState(false);
+  const [editText, setEditText] = useState(post.content || '');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Likes list modal
+  const [likesOpen, setLikesOpen] = useState(false);
+  const [likers, setLikers] = useState<UserProfile[]>([]);
+  const [loadingLikers, setLoadingLikers] = useState(false);
+
   const isLiked = Boolean(profile?.uid && (post.likes || []).includes(profile.uid));
   const isSaved = Boolean(profile?.savedPosts?.includes(post.id));
-  const isOwner = Boolean(profile?.uid && profile.uid === post.userId);
+  const isOwner = Boolean(profile?.uid && (profile.uid === post.userId || profile.role === 'admin'));
   const images = (
     post.images && post.images.length > 0 ? post.images : post.imageUrl ? [post.imageUrl] : []
   ).filter(Boolean);
@@ -83,6 +96,18 @@ export function PostCard({
     await toggleLikePost(post, profile).catch(() => {});
   };
 
+  const openLikesModal = async () => {
+    setLikesOpen(true);
+    if (!post.likes?.length) {
+      setLikers([]);
+      return;
+    }
+    setLoadingLikers(true);
+    const loaded = await Promise.all(post.likes.slice(0, 40).map((uid) => fetchUserById(uid)));
+    setLikers(loaded.filter(Boolean) as UserProfile[]);
+    setLoadingLikers(false);
+  };
+
   const handleSave = async () => {
     if (!profile) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -97,45 +122,60 @@ export function PostCard({
   const handleShare = async () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     await Share.share({
-      message: `${post.user?.name}: ${contentText.slice(0, 140)}\nhttps://rhockstarconnect.com/feed?postId=${post.id}`,
+      message: `${post.user?.name || 'Member'}: ${contentText.slice(0, 140)}\nhttps://rhockstarconnect.com/feed?postId=${post.id}`,
     }).catch(() => {});
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editText.trim()) return;
+    setSavingEdit(true);
+    try {
+      await updatePostContent(post.id, editText);
+      setEditOpen(false);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (err) {
+      Alert.alert('Edit Failed', (err as Error).message || 'Could not update post.');
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const handleOptions = () => {
     if (!profile) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const opts: Array<{ text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }> = [];
+
     if (isOwner) {
-      Alert.alert('Post Options', undefined, [
-        {
-          text: isSaved ? 'Remove Bookmark' : 'Save Post',
-          onPress: () => void handleSave(),
+      opts.push({
+        text: 'Edit Post',
+        onPress: () => {
+          setEditText(post.content || '');
+          setEditOpen(true);
         },
-        {
-          text: 'Delete Post',
-          style: 'destructive',
-          onPress: () => {
-            Alert.alert('Delete Post?', 'This cannot be undone.', [
-              { text: 'Cancel', style: 'cancel' },
-              {
-                text: 'Delete',
-                style: 'destructive',
-                onPress: () => void deletePostById(post.id),
-              },
-            ]);
-          },
-        },
-        { text: 'Cancel', style: 'cancel' },
-      ]);
-      return;
+      });
     }
 
-    Alert.alert('Safety & Options', undefined, [
-      {
-        text: isSaved ? 'Remove Bookmark' : 'Save Post',
-        onPress: () => void handleSave(),
-      },
-      { text: 'Report Post', onPress: () => setReportOpen(true) },
-      {
+    opts.push({
+      text: isSaved ? 'Remove Bookmark' : 'Save Post',
+      onPress: () => void handleSave(),
+    });
+
+    if (images.length > 0) {
+      opts.push({
+        text: 'Download Photo',
+        onPress: () => void saveMediaToGallery(images[0], 'image'),
+      });
+    }
+    if (post.videoUrl) {
+      opts.push({
+        text: 'Download Video',
+        onPress: () => void saveMediaToGallery(post.videoUrl!, 'video'),
+      });
+    }
+
+    if (profile.uid !== post.userId) {
+      opts.push({ text: 'Report Post', onPress: () => setReportOpen(true) });
+      opts.push({
         text: `Block @${post.user?.handle || 'user'}`,
         style: 'destructive',
         onPress: async () => {
@@ -145,9 +185,28 @@ export function PostCard({
           onBlocked?.(post.userId);
           Alert.alert('User Blocked', 'Their posts will no longer appear in your feed.');
         },
-      },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+      });
+    }
+
+    if (isOwner) {
+      opts.push({
+        text: 'Delete Post',
+        style: 'destructive',
+        onPress: () => {
+          Alert.alert('Delete Post?', 'This cannot be undone.', [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: () => void deletePostById(post.id),
+            },
+          ]);
+        },
+      });
+    }
+
+    opts.push({ text: 'Cancel', style: 'cancel' });
+    Alert.alert('Post Options', undefined, opts);
   };
 
   const openMentionedProfile = async (rawHandle: string) => {
@@ -192,6 +251,70 @@ export function PostCard({
     );
   };
 
+  const renderMediaGrid = () => {
+    if (images.length === 0) return null;
+
+    if (images.length === 1) {
+      return (
+        <Pressable onPress={() => setViewerIndex(0)}>
+          <Image
+            source={{ uri: images[0] }}
+            style={styles.singleImg}
+            contentFit="cover"
+            transition={180}
+            cachePolicy="memory-disk"
+          />
+        </Pressable>
+      );
+    }
+
+    if (images.length === 2) {
+      return (
+        <View style={styles.gridRow}>
+          {images.map((uri, i) => (
+            <Pressable key={uri + i} style={{ flex: 1 }} onPress={() => setViewerIndex(i)}>
+              <Image source={{ uri }} style={styles.twoImg} contentFit="cover" cachePolicy="memory-disk" />
+            </Pressable>
+          ))}
+        </View>
+      );
+    }
+
+    if (images.length === 3) {
+      return (
+        <View style={styles.gridRow}>
+          <Pressable style={{ flex: 1.25 }} onPress={() => setViewerIndex(0)}>
+            <Image source={{ uri: images[0] }} style={styles.threeTall} contentFit="cover" cachePolicy="memory-disk" />
+          </Pressable>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Pressable style={{ flex: 1 }} onPress={() => setViewerIndex(1)}>
+              <Image source={{ uri: images[1] }} style={styles.threeHalf} contentFit="cover" cachePolicy="memory-disk" />
+            </Pressable>
+            <Pressable style={{ flex: 1 }} onPress={() => setViewerIndex(2)}>
+              <Image source={{ uri: images[2] }} style={styles.threeHalf} contentFit="cover" cachePolicy="memory-disk" />
+            </Pressable>
+          </View>
+        </View>
+      );
+    }
+
+    const extra = images.length - 4;
+    return (
+      <View style={styles.grid2x2}>
+        {images.slice(0, 4).map((uri, i) => (
+          <Pressable key={uri + i} style={styles.gridCell} onPress={() => setViewerIndex(i)}>
+            <Image source={{ uri }} style={styles.gridImg} contentFit="cover" cachePolicy="memory-disk" />
+            {i === 3 && extra > 0 && (
+              <View style={styles.moreOverlay}>
+                <Text style={styles.moreOverlayTxt}>+{extra}</Text>
+              </View>
+            )}
+          </Pressable>
+        ))}
+      </View>
+    );
+  };
+
   const tier = post.user?.subscriptionTier;
 
   return (
@@ -205,7 +328,7 @@ export function PostCard({
           style={styles.author}
           onPress={() => router.push(`/user/${post.userId}`)}
         >
-          <Avatar uri={post.user?.avatar} name={post.user?.name} size={36} />
+          <Avatar uri={post.user?.avatar} name={post.user?.name || 'Member'} size={36} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Text style={styles.name} numberOfLines={1}>
@@ -225,15 +348,29 @@ export function PostCard({
           </View>
         </Pressable>
 
-        <Pressable onPress={handleOptions} style={styles.moreBtn} hitSlop={8}>
-          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          {profile?.uid !== post.userId && (
+            <Pressable
+              onPress={() => setReportOpen(true)}
+              style={styles.moreBtn}
+              hitSlop={8}
+              accessibilityLabel="Report Post"
+            >
+              <Ionicons name="flag-outline" size={16} color={colors.textDim} />
+            </Pressable>
+          )}
+          <Pressable onPress={handleOptions} style={styles.moreBtn} hitSlop={8}>
+            <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
+          </Pressable>
+        </View>
       </View>
 
       {/* Body text truncated to 3 lines with inline See more / See less */}
       {Boolean(contentText) && (
         <View style={styles.contentWrap}>
-          <Pressable onPress={() => (shouldTruncate ? setExpanded((e) => !e) : router.push(`/post/${post.id}`))}>
+          <Pressable
+            onPress={() => (shouldTruncate ? setExpanded((e) => !e) : router.push(`/post/${post.id}`))}
+          >
             {renderContentWithMentions(contentText)}
           </Pressable>
           {shouldTruncate && (
@@ -257,9 +394,9 @@ export function PostCard({
             <Text style={styles.docName} numberOfLines={1}>
               {post.documentName || 'Attached Document'}
             </Text>
-            <Text style={styles.docSub}>Tap to open file</Text>
+            <Text style={styles.docSub}>Tap to open / download file</Text>
           </View>
-          <Ionicons name="open-outline" size={16} color={colors.textMuted} />
+          <Ionicons name="download-outline" size={17} color={colors.cyan} />
         </Pressable>
       )}
 
@@ -296,56 +433,12 @@ export function PostCard({
         </View>
       )}
 
-      {/* Swipeable Multi-Photo Gallery */}
-      {images.length > 0 && (
-        <View style={styles.mediaWrap}>
-          {images.length === 1 ? (
-            <Pressable onPress={() => setViewerIndex(0)}>
-              <Image
-                source={{ uri: images[0] }}
-                style={styles.singleImg}
-                contentFit="cover"
-                transition={180}
-                cachePolicy="memory-disk"
-              />
-            </Pressable>
-          ) : (
-            <View>
-              <FlatList
-                data={images}
-                horizontal
-                pagingEnabled
-                showsHorizontalScrollIndicator={false}
-                keyExtractor={(item, i) => `${post.id}-img-${i}-${item}`}
-                onMomentumScrollEnd={(e) => {
-                  const idx = Math.round(e.nativeEvent.contentOffset.x / CARD_MEDIA_W);
-                  setPhotoIdx(idx);
-                }}
-                renderItem={({ item, index: idx }) => (
-                  <Pressable onPress={() => setViewerIndex(idx)}>
-                    <Image
-                      source={{ uri: item }}
-                      style={{ width: CARD_MEDIA_W, height: 210 }}
-                      contentFit="cover"
-                      transition={180}
-                      cachePolicy="memory-disk"
-                    />
-                  </Pressable>
-                )}
-              />
-              <View style={styles.dotsRow}>
-                {images.map((_, i) => (
-                  <View key={i} style={[styles.dot, i === photoIdx && styles.dotActive]} />
-                ))}
-              </View>
-            </View>
-          )}
-        </View>
-      )}
+      {/* Multi-Image Visible Grid */}
+      {images.length > 0 && <View style={styles.mediaWrap}>{renderMediaGrid()}</View>}
 
       {/* Compact Action Bar */}
       <View style={styles.actions}>
-        <Pressable style={styles.actionBtn} onPress={handleLike}>
+        <Pressable style={styles.actionBtn} onPress={handleLike} onLongPress={() => void openLikesModal()}>
           <Animated.View style={heartAnim}>
             <Ionicons
               name={isLiked ? 'heart' : 'heart-outline'}
@@ -353,17 +446,16 @@ export function PostCard({
               color={isLiked ? colors.rose : colors.textMuted}
             />
           </Animated.View>
-          <Text style={[styles.actionText, isLiked && { color: colors.rose }]}>
-            {(post.likes || []).length}
-          </Text>
+          <Pressable onPress={() => void openLikesModal()} hitSlop={6}>
+            <Text style={[styles.actionText, isLiked && { color: colors.rose }]}>
+              {(post.likes || []).length}
+            </Text>
+          </Pressable>
         </Pressable>
 
-        <Pressable
-          style={styles.actionBtn}
-          onPress={() => router.push(`/post/${post.id}`)}
-        >
+        <Pressable style={styles.actionBtn} onPress={() => router.push(`/post/${post.id}`)}>
           <Ionicons name="chatbubble-outline" size={17} color={colors.textMuted} />
-          <Text style={styles.actionText}>{post.commentsCount || 0}</Text>
+          <Text style={styles.actionText}>{post.commentsCount || (post.comments?.length || 0)}</Text>
         </Pressable>
 
         <Pressable style={styles.actionBtn} onPress={handleSave}>
@@ -387,6 +479,79 @@ export function PostCard({
           onClose={() => setViewerIndex(null)}
         />
       )}
+
+      {/* Edit Post Modal */}
+      <Modal visible={editOpen} transparent animationType="fade" onRequestClose={() => setEditOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Edit Post</Text>
+            <TextInput
+              style={styles.editInput}
+              value={editText}
+              onChangeText={setEditText}
+              multiline
+              autoFocus
+              placeholder="Update your post..."
+              placeholderTextColor={colors.textDim}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable style={[styles.mBtn, { backgroundColor: colors.input }]} onPress={() => setEditOpen(false)}>
+                <Text style={styles.mBtnTxt}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.mBtn, { backgroundColor: colors.brand, opacity: savingEdit ? 0.6 : 1 }]}
+                onPress={() => void handleSaveEdit()}
+                disabled={savingEdit}
+              >
+                <Text style={styles.mBtnTxt}>{savingEdit ? 'Saving...' : 'Save'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Likers Modal (Real names & avatars!) */}
+      <Modal visible={likesOpen} transparent animationType="slide" onRequestClose={() => setLikesOpen(false)}>
+        <View style={styles.modalBackdropBottom}>
+          <View style={styles.likesSheet}>
+            <View style={styles.likesHead}>
+              <Text style={styles.modalTitle}>Liked by ({post.likes?.length || 0})</Text>
+              <Pressable onPress={() => setLikesOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.white} />
+              </Pressable>
+            </View>
+            {loadingLikers ? (
+              <ActivityIndicator color={colors.brandBright} style={{ paddingVertical: 24 }} />
+            ) : (
+              <FlatList
+                data={likers}
+                keyExtractor={(u) => u.uid}
+                style={{ maxHeight: 320 }}
+                renderItem={({ item }) => (
+                  <Pressable
+                    style={styles.likerRow}
+                    onPress={() => {
+                      setLikesOpen(false);
+                      router.push(`/user/${item.uid}`);
+                    }}
+                  >
+                    <Avatar uri={item.avatar} name={item.fullName} size={38} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.likerName}>{item.fullName}</Text>
+                      <Text style={styles.likerHandle}>@{item.username}</Text>
+                    </View>
+                  </Pressable>
+                )}
+                ListEmptyComponent={
+                  <Text style={{ color: colors.textMuted, textAlign: 'center', paddingVertical: 20 }}>
+                    No likes yet.
+                  </Text>
+                }
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
 
       {profile && (
         <ReportModal
@@ -425,36 +590,12 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  name: {
-    color: colors.white,
-    fontSize: 13.5,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  meta: {
-    color: colors.textMuted,
-    fontSize: 11,
-    marginTop: 1,
-  },
-  moreBtn: {
-    padding: 4,
-    borderRadius: 8,
-  },
-  contentWrap: {
-    paddingHorizontal: 12,
-    marginBottom: 8,
-  },
-  content: {
-    color: colors.textSecondary,
-    fontSize: 13.5,
-    lineHeight: 19,
-  },
-  seeMore: {
-    color: colors.brandBright,
-    fontSize: 12.5,
-    fontWeight: '700',
-    marginTop: 3,
-  },
+  name: { color: colors.white, fontSize: 13.5, fontWeight: '700', flexShrink: 1 },
+  meta: { color: colors.textMuted, fontSize: 11, marginTop: 1 },
+  moreBtn: { padding: 4, borderRadius: 8 },
+  contentWrap: { paddingHorizontal: 12, marginBottom: 8 },
+  content: { color: colors.textSecondary, fontSize: 13.5, lineHeight: 19 },
+  seeMore: { color: colors.brandBright, fontSize: 12.5, fontWeight: '700', marginTop: 3 },
   docCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -477,33 +618,26 @@ const styles = StyleSheet.create({
   },
   docName: { color: colors.white, fontSize: 13, fontWeight: '700' },
   docSub: { color: colors.textMuted, fontSize: 11 },
-  mediaWrap: {
-    marginTop: 2,
-    backgroundColor: colors.bgDeep,
-  },
-  singleImg: {
-    width: '100%',
-    height: 210,
-  },
-  dotsRow: {
+  mediaWrap: { marginTop: 2, backgroundColor: colors.bgDeep },
+  singleImg: { width: '100%', height: 220 },
+  gridRow: { flexDirection: 'row', gap: 3, height: 210 },
+  twoImg: { width: '100%', height: '100%' },
+  threeTall: { width: '100%', height: '100%' },
+  threeHalf: { width: '100%', height: '100%' },
+  grid2x2: { flexDirection: 'row', flexWrap: 'wrap', gap: 3 },
+  gridCell: { width: '49.4%', height: 135, position: 'relative' },
+  gridImg: { width: '100%', height: '100%' },
+  moreOverlay: {
     position: 'absolute',
-    bottom: 8,
-    left: 0,
+    top: 0,
     right: 0,
-    flexDirection: 'row',
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(6,9,22,0.68)',
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
   },
-  dot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: 'rgba(255,255,255,0.45)',
-  },
-  dotActive: {
-    width: 15,
-    backgroundColor: colors.white,
-  },
+  moreOverlayTxt: { color: colors.white, fontSize: 22, fontWeight: '900' },
   pollBox: {
     marginHorizontal: 12,
     marginBottom: 8,
@@ -514,11 +648,7 @@ const styles = StyleSheet.create({
     borderColor: colors.borderBrand,
     gap: 6,
   },
-  pollQ: {
-    color: colors.white,
-    fontSize: 13,
-    fontWeight: '700',
-  },
+  pollQ: { color: colors.white, fontSize: 13, fontWeight: '700' },
   pollOpt: {
     height: 34,
     borderRadius: 9,
@@ -531,32 +661,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 10,
   },
-  pollOptActive: {
-    borderColor: colors.brandBright,
-  },
-  pollBar: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(168,85,247,0.28)',
-  },
-  pollOptText: {
-    color: colors.white,
-    fontSize: 12.5,
-    fontWeight: '600',
-    flex: 1,
-  },
-  pollPct: {
-    color: colors.textSecondary,
-    fontSize: 11.5,
-    fontWeight: '800',
-    marginLeft: 8,
-  },
-  pollMeta: {
-    color: colors.textMuted,
-    fontSize: 10.5,
-  },
+  pollOptActive: { borderColor: colors.brandBright },
+  pollBar: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: 'rgba(168,85,247,0.28)' },
+  pollOptText: { color: colors.white, fontSize: 12.5, fontWeight: '600', flex: 1 },
+  pollPct: { color: colors.textSecondary, fontSize: 11.5, fontWeight: '800', marginLeft: 8 },
+  pollMeta: { color: colors.textMuted, fontSize: 10.5 },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -566,16 +675,54 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     marginTop: 2,
   },
-  actionBtn: {
+  actionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 3 },
+  actionText: { color: colors.textMuted, fontSize: 12.5, fontWeight: '600' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2,6,23,0.78)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    padding: 18,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  modalTitle: { color: colors.white, fontSize: 17, fontWeight: '800' },
+  editInput: {
+    backgroundColor: colors.input,
+    borderRadius: 12,
+    padding: 12,
+    color: colors.white,
+    minHeight: 110,
+    textAlignVertical: 'top',
+    fontSize: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  mBtn: { flex: 1, paddingVertical: 11, borderRadius: 12, alignItems: 'center' },
+  mBtnTxt: { color: colors.white, fontSize: 14, fontWeight: '800' },
+  modalBackdropBottom: { flex: 1, backgroundColor: 'rgba(2,6,23,0.75)', justifyContent: 'flex-end' },
+  likesSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 16,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderStrong,
+  },
+  likesHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  likerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 3,
+    gap: 10,
+    paddingVertical: 9,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-  actionText: {
-    color: colors.textMuted,
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
+  likerName: { color: colors.white, fontSize: 14, fontWeight: '700' },
+  likerHandle: { color: colors.textMuted, fontSize: 12 },
 });

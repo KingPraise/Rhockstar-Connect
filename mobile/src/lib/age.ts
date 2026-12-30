@@ -53,15 +53,72 @@ export function toMillis(ts: unknown): number {
 
 export function timeAgo(ts: unknown): string {
   const ms = toMillis(ts);
-  if (!ms) return 'Just now';
-  const diffSec = Math.max(1, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return 'Just now';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
-  const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay}d`;
-  const diffWk = Math.floor(diffDay / 7);
-  return `${diffWk}w`;
+  if (!ms) return 'just now';
+  const diff = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
+  if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
+  return new Date(ms).toLocaleDateString();
+}
+
+/**
+ * Real online status guard (prevents stale "always online" dots when app was closed/killed).
+ * A user is only treated as online if isOnline === true AND lastSeen is within 3 minutes.
+ */
+export function isUserActuallyOnline(user?: { isOnline?: boolean; lastSeen?: unknown } | null): boolean {
+  if (!user || user.isOnline !== true) return false;
+  const lastSeenMs = toMillis(user.lastSeen);
+  if (!lastSeenMs) return false;
+  return Date.now() - lastSeenMs <= 3 * 60 * 1000;
+}
+
+export function getFollowersCount(u?: { followersCount?: number; stats?: { followers?: number } } | null): number {
+  if (!u) return 0;
+  return Math.max(Number(u.followersCount || 0), Number(u.stats?.followers || 0));
+}
+
+export function getConnectionsCount(
+  u?: { connectionsCount?: number; connections?: number; stats?: { connections?: number } } | null
+): number {
+  if (!u) return 0;
+  return Math.max(
+    Number(u.connectionsCount || 0),
+    Number(u.connections || 0),
+    Number(u.stats?.connections || 0)
+  );
+}
+
+export function getProfileViewsCount(u?: { profileViews?: number } | null): number {
+  return Number(u?.profileViews || 0);
+}
+
+export function isVerifiedUser(u?: { subscriptionTier?: string; role?: string } | null): boolean {
+  if (!u) return false;
+  return u.subscriptionTier === 'pro' || u.subscriptionTier === 'elite' || u.role === 'admin';
+}
+
+export function getStardomInfo(xpRaw: number = 0) {
+  const xp = Math.max(0, Number(xpRaw || 0));
+  const tiers = [
+    { rank: 'Explorer', level: 1, minXP: 0, maxXP: 199, color: '#94a3b8', icon: 'compass-outline' as const },
+    { rank: 'Insider', level: 2, minXP: 200, maxXP: 499, color: '#38bdf8', icon: 'flash' as const },
+    { rank: 'Connector', level: 3, minXP: 500, maxXP: 999, color: '#2dd4bf', icon: 'link' as const },
+    { rank: 'Buzzmaker', level: 4, minXP: 1000, maxXP: 1999, color: '#10b981', icon: 'megaphone' as const },
+    { rank: 'Trendsetter', level: 5, minXP: 2000, maxXP: 3999, color: '#a855f7', icon: 'rocket' as const },
+    { rank: 'Influencer', level: 6, minXP: 4000, maxXP: 7499, color: '#f43f5e', icon: 'sparkles' as const },
+    { rank: 'Superstar', level: 7, minXP: 7500, maxXP: 14999, color: '#f59e0b', icon: 'star' as const },
+    { rank: 'Rhockstar', level: 8, minXP: 15000, maxXP: 999999, color: '#e2e8f0', icon: 'trophy' as const },
+  ];
+  let idx = 0;
+  for (let i = tiers.length - 1; i >= 0; i--) {
+    if (xp >= tiers[i].minXP) {
+      idx = i;
+      break;
+    }
+  }
+  const current = tiers[idx];
+  const next = idx < tiers.length - 1 ? tiers[idx + 1] : null;
+  const pct = next ? Math.min(100, Math.round(((xp - current.minXP) / Math.max(1, next.minXP - current.minXP)) * 100)) : 100;
+  return { current, next, xp, pct };
 }

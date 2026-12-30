@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -7,7 +7,7 @@ import * as Notifications from 'expo-notifications';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../src/lib/firebase';
 import { useAuthStore, type UserProfile } from '../src/store/useAuthStore';
 import { subscribeToNotifications } from '../src/lib/services';
@@ -77,7 +77,33 @@ export default function RootLayout() {
       unsubNotifs = subscribeToNotifications(firebaseUser.uid, (items) => {
         setUnreadNotifications(items.filter((n) => !n.read).length);
       });
+
+      // Mark user online immediately on auth active
+      void updateDoc(doc(db, 'users', firebaseUser.uid), {
+        isOnline: true,
+        lastSeen: serverTimestamp(),
+      }).catch(() => {});
     });
+
+    // Real AppState presence heartbeat (fixes stale false online status!)
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      void updateDoc(doc(db, 'users', uid), {
+        isOnline: nextState === 'active',
+        lastSeen: serverTimestamp(),
+      }).catch(() => {});
+    });
+
+    const heartbeat = setInterval(() => {
+      const uid = auth.currentUser?.uid;
+      if (uid && AppState.currentState === 'active') {
+        void updateDoc(doc(db, 'users', uid), {
+          isOnline: true,
+          lastSeen: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }, 60 * 1000);
 
     // Notification tap deep-linking (warm & cold start)
     const tapSub = Notifications.addNotificationResponseReceivedListener((response) => {
@@ -99,6 +125,8 @@ export default function RootLayout() {
       unsubProfile?.();
       unsubNotifs?.();
       tapSub.remove();
+      appStateSub.remove();
+      clearInterval(heartbeat);
     };
   }, []);
 
@@ -140,6 +168,7 @@ export default function RootLayout() {
             <Stack.Screen name="insights" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="companies" options={{ animation: 'slide_from_right' }} />
             <Stack.Screen name="resources" options={{ animation: 'slide_from_right' }} />
+            <Stack.Screen name="admin" options={{ animation: 'slide_from_right' }} />
           </Stack>
 
           {!splashDone && (

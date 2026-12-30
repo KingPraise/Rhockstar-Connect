@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore } from '../../src/store/useAuthStore';
+import { useChromeStore } from '../../src/store/useChromeStore';
 import { AIAssistantFab } from '../../src/components/AIAssistantFab';
 import { colors } from '../../src/theme/colors';
 
@@ -35,6 +36,10 @@ function TabIcon({
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const { unreadMessages } = useAuthStore();
+  const chromeHidden = useChromeStore((s) => s.hidden);
+  const showChrome = useChromeStore((s) => s.show);
+
+  const tabHeight = 60 + Math.max(insets.bottom, 6);
 
   return (
     <View style={{ flex: 1 }}>
@@ -47,9 +52,11 @@ export default function TabsLayout() {
             backgroundColor: colors.surface,
             borderTopColor: colors.border,
             borderTopWidth: 1,
-            height: 60 + Math.max(insets.bottom, 6),
-            paddingTop: 8,
-            paddingBottom: Math.max(insets.bottom, 8),
+            height: chromeHidden ? 0 : tabHeight,
+            paddingTop: chromeHidden ? 0 : 8,
+            paddingBottom: chromeHidden ? 0 : Math.max(insets.bottom, 8),
+            opacity: chromeHidden ? 0 : 1,
+            overflow: 'hidden',
           },
           tabBarLabelStyle: {
             fontSize: 10.5,
@@ -59,6 +66,7 @@ export default function TabsLayout() {
         }}
         screenListeners={{
           tabPress: () => {
+            showChrome();
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           },
         }}
@@ -127,18 +135,13 @@ export default function TabsLayout() {
           }}
         />
       </Tabs>
-      <AIAssistantFab />
+      {!chromeHidden && <AIAssistantFab />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  iconWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 30,
-    height: 24,
-  },
+  iconWrap: { alignItems: 'center', justifyContent: 'center', width: 30, height: 24 },
   badge: {
     position: 'absolute',
     top: -4,
@@ -153,9 +156,5 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: colors.surface,
   },
-  badgeText: {
-    color: colors.white,
-    fontSize: 9,
-    fontWeight: '800',
-  },
+  badgeText: { color: colors.white, fontSize: 9, fontWeight: '800' },
 });

@@ -10,7 +10,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +20,7 @@ import { registerUser } from '../../src/lib/auth';
 import { formatDobIso } from '../../src/lib/age';
 import { GradientButton } from '../../src/components/GradientButton';
 import { GoogleSignInButton } from '../../src/components/GoogleSignInButton';
+import { DatePickerModal } from '../../src/components/DatePickerModal';
 import {
   checkPasswordRules,
   PasswordMatchBadge,
@@ -217,19 +217,16 @@ export default function RegisterScreen() {
                 <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
               </Pressable>
               {showDatePicker && (
-                <DateTimePicker
+                <DatePickerModal
+                  visible={showDatePicker}
                   value={dob}
-                  mode="date"
-                  maximumDate={new Date()}
-                  minimumDate={new Date(1930, 0, 1)}
-                  display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                  onChange={(_, selected) => {
-                    setShowDatePicker(Platform.OS === 'ios');
-                    if (selected) {
-                      setDob(selected);
-                      setDobSelected(true);
-                    }
+                  maxYear={new Date().getFullYear() - 18}
+                  title="Date of Birth"
+                  onSelect={(selected) => {
+                    setDob(selected);
+                    setDobSelected(true);
                   }}
+                  onClose={() => setShowDatePicker(false)}
                 />
               )}
             </View>

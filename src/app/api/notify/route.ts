@@ -133,21 +133,29 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, message: 'User has no registered devices' });
     }
 
+    const notifImage =
+      icon && typeof icon === 'string' && icon.startsWith('http')
+        ? icon
+        : 'https://rhockstarconnect.com/icon.png';
+
     const message = {
       notification: {
         title: sanitizedTitle,
         body: sanitizedBody,
-        ...(icon && typeof icon === 'string' && icon.startsWith('http') && { image: icon })
+        image: notifImage
       },
       data: {
         url: safeUrl,
-        link: safeUrl
+        link: safeUrl,
+        icon: notifImage
       },
       android: {
         priority: 'high' as const,
         notification: {
           channelId: 'rhockstar_alerts',
           sound: 'default',
+          color: '#a855f7',
+          imageUrl: notifImage,
           defaultVibrateTimings: false,
           vibrateTimingsMillis: [0, 220, 100, 220]
         }

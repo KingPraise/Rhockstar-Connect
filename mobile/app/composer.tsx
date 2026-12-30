@@ -16,7 +16,7 @@ import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { createNativePost, createNotification, fetchAllUsers } from '../src/lib/services';
 import { useAuthStore, type UserProfile } from '../src/store/useAuthStore';
@@ -29,12 +29,13 @@ const DRAFT_KEY = 'rhockstar_mobile_post_draft';
 
 export default function ComposerScreen() {
   const insets = useSafeAreaInsets();
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
   const { profile } = useAuthStore();
   const [content, setContent] = useState('');
   const [images, setImages] = useState<string[]>([]);
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [docFile, setDocFile] = useState<{ uri: string; name: string; mime?: string } | null>(null);
-  const [showPoll, setShowPoll] = useState(false);
+  const [showPoll, setShowPoll] = useState(mode === 'poll');
   const [pollQ, setPollQ] = useState('');
   const [pollOpts, setPollOpts] = useState(['', '']);
   const [posting, setPosting] = useState(false);
@@ -95,11 +96,22 @@ export default function ComposerScreen() {
     }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['videos'],
+      videoMaxDuration: 300, // Up to 5 minutes!
       quality: 0.7,
     });
     if (!result.canceled && result.assets[0]?.uri) {
+      const asset = result.assets[0];
+      const durSec = asset.duration
+        ? asset.duration > 1000
+          ? asset.duration / 1000
+          : asset.duration
+        : 0;
+      if (durSec > 305) {
+        Alert.alert('Video Too Long', 'Please select a video up to 5 minutes long.');
+        return;
+      }
       setImages([]);
-      setVideoUri(result.assets[0].uri);
+      setVideoUri(asset.uri);
     }
   };
 
@@ -190,10 +202,14 @@ export default function ComposerScreen() {
             title: 'Post Published',
             message: draftVideo
               ? 'Your video post finished uploading and is now live!'
-              : 'Your post and photos are now live on the feed.',
+              : draftDoc
+                ? 'Your post and attachment are now live on the feed.'
+                : 'Your post and photos are now live on the feed.',
             targetId: res.postId,
             link: `/feed?postId=${res.postId}#post-${res.postId}`,
           });
+        } else if (!res.success) {
+          Alert.alert('Upload Failed', res.error || 'Could not upload media. Please try again.');
         }
       });
       return;

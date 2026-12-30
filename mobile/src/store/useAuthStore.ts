@@ -21,12 +21,26 @@ export interface UserProfile {
   avatar?: string;
   coverImage?: string;
   stats?: { posts: number; followers: number; following: number; connections: number };
+  // Canonical top-level counters maintained by the Web/PWA
+  followersCount?: number;
+  connectionsCount?: number;
+  connections?: number;
+  postsCount?: number;
+  profileViews?: number;
   phone?: string;
   dob?: string;
   relationship?: string;
   website?: string;
   skills?: string[];
   education?: string;
+  certifications?: string[];
+  portfolio?: string[];
+  resumeUrl?: string;
+  socialLinks?: Record<string, string>;
+  visibility?: 'public' | 'connections' | 'private';
+  isProfessional?: boolean;
+  professionalCategory?: string;
+  profileTheme?: string;
   datingActive?: boolean;
   datingInterests?: string[];
   datingGoals?: string;
@@ -49,6 +63,8 @@ export interface UserProfile {
   stardomXP?: number;
   stardomRank?: string;
   streakCount?: number;
+  longestStreak?: number;
+  lastActiveDate?: string;
   isOnline?: boolean;
   lastSeen?: unknown;
   lastLogin?: unknown;

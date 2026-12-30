@@ -26,6 +26,7 @@ import {
   type JobListing,
 } from '../../src/lib/services';
 import { useAuthStore } from '../../src/store/useAuthStore';
+import { useSmartScrollChrome } from '../../src/store/useChromeStore';
 import { BrandHeader } from '../../src/components/BrandHeader';
 import { GradientButton } from '../../src/components/GradientButton';
 import { SkeletonBox } from '../../src/components/Skeleton';
@@ -36,6 +37,7 @@ const FILTERS = ['All', 'Remote', 'Full-time', 'Part-time', 'Internship', 'Contr
 export default function JobsScreen() {
   const insets = useSafeAreaInsets();
   const { profile } = useAuthStore();
+  const { onScroll } = useSmartScrollChrome();
   const [tab, setTab] = useState<'discover' | 'applied'>('discover');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
@@ -138,7 +140,7 @@ export default function JobsScreen() {
 
   return (
     <View style={styles.root}>
-      <BrandHeader title="Jobs" showLogo={false} showCreate={false} />
+      <BrandHeader title="Jobs" showLogo={false} collapsible />
 
       {/* Mobile-First Native Search + Segmented Tabs */}
       <View style={styles.topPanel}>
@@ -212,6 +214,8 @@ export default function JobsScreen() {
         <FlatList
           data={filteredJobs}
           keyExtractor={(j) => j.id}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           contentContainerStyle={styles.list}
           refreshControl={
             <RefreshControl

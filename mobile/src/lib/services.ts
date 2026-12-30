@@ -27,11 +27,37 @@ import type { UserProfile } from '../store/useAuthStore';
 export interface PostComment {
   id: string;
   userId: string;
-  userName: string;
+  // Canonical Web/PWA shape:
+  user?: {
+    name?: string;
+    handle?: string;
+    avatar?: string;
+    subscriptionTier?: string;
+  };
+  content?: string;
+  // Legacy mobile shape (read fallback):
+  userName?: string;
   userHandle?: string;
   userAvatar?: string;
-  text: string;
-  createdAt: number | unknown;
+  text?: string;
+  replyToId?: string;
+  isHidden?: boolean;
+  createdAt: number | string | unknown;
+}
+
+export function normalizeComment(raw: PostComment) {
+  return {
+    id: raw.id,
+    userId: raw.userId,
+    name: raw.user?.name || raw.userName || 'Member',
+    handle: raw.user?.handle || raw.userHandle || '',
+    avatar: raw.user?.avatar || raw.userAvatar || '',
+    tier: raw.user?.subscriptionTier || '',
+    content: raw.content || raw.text || '',
+    replyToId: raw.replyToId,
+    isHidden: Boolean(raw.isHidden),
+    createdAt: raw.createdAt,
+  };
 }
 
 export interface PollOption {
@@ -432,17 +458,27 @@ export async function toggleLikePost(post: Post, currentUser: UserProfile) {
   }
 }
 
-export async function addCommentToPost(post: Post, currentUser: UserProfile, text: string) {
+export async function addCommentToPost(
+  post: Post,
+  currentUser: UserProfile,
+  text: string,
+  replyToId?: string
+) {
   const trimmed = text.trim();
   if (!trimmed) return { success: false };
   const comment: PostComment = {
-    id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     userId: currentUser.uid,
-    userName: currentUser.fullName || currentUser.username,
-    userHandle: currentUser.username,
-    userAvatar: currentUser.avatar || '',
-    text: trimmed,
-    createdAt: Date.now(),
+    // Canonical Web/PWA compatible shape so names, avatars, and text show everywhere!
+    user: {
+      name: currentUser.fullName || currentUser.username || 'Member',
+      handle: currentUser.username || '',
+      avatar: currentUser.avatar || '',
+      ...(currentUser.subscriptionTier ? { subscriptionTier: currentUser.subscriptionTier } : {}),
+    },
+    content: trimmed,
+    createdAt: new Date().toISOString(),
+    ...(replyToId ? { replyToId } : {}),
   };
 
   await updateDoc(doc(db, 'posts', post.id), {
@@ -493,6 +529,99 @@ export async function voteOnPoll(postId: string, optionId: string, userId: strin
 
 export async function deletePostById(postId: string) {
   await deleteDoc(doc(db, 'posts', postId));
+}
+
+export async function updatePostContent(postId: string, newContent: string) {
+  await updateDoc(doc(db, 'posts', postId), {
+    content: newContent.trim(),
+    editedAt: serverTimestamp(),
+  });
+}
+
+export async function updateCommentOnPost(postId: string, commentId: string, newContent: string) {
+  const ref = doc(db, 'posts', postId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const list = (snap.data().comments || []) as PostComment[];
+  const updated = list.map((c) =>
+    c.id === commentId ? { ...c, content: newContent.trim(), text: newContent.trim() } : c
+  );
+  await updateDoc(ref, { comments: updated });
+}
+
+export async function deleteCommentOnPost(postId: string, commentId: string) {
+  const ref = doc(db, 'posts', postId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const list = (snap.data().comments || []) as PostComment[];
+  const next = list.filter((c) => c.id !== commentId && c.replyToId !== commentId);
+  await updateDoc(ref, {
+    comments: next,
+    commentsCount: next.length,
+  });
+}
+
+export async function trackProfileView(targetUid: string, viewerUid: string) {
+  if (!targetUid || !viewerUid || targetUid === viewerUid) return;
+  try {
+    await updateDoc(doc(db, 'users', targetUid), { profileViews: increment(1) });
+  } catch {
+    // non-fatal
+  }
+}
+
+export interface AdminReportItem {
+  id: string;
+  targetId: string;
+  targetType: string;
+  reporterId: string;
+  reason: string;
+  details?: string;
+  status?: string;
+  createdAt?: unknown;
+}
+
+export async function fetchAllReportsAdmin(): Promise<AdminReportItem[]> {
+  try {
+    const snap = await getDocs(collection(db, 'reports'));
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as AdminReportItem);
+    items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export async function updateReportStatusAdmin(reportId: string, status: 'resolved' | 'dismissed') {
+  await updateDoc(doc(db, 'reports', reportId), { status });
+}
+
+export async function fetchAllAdsAdmin(): Promise<Advertisement[]> {
+  try {
+    const snap = await getDocs(collection(db, 'advertisements'));
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Advertisement);
+    items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export async function reviewAdAdmin(
+  adId: string,
+  status: 'approved' | 'rejected' | 'paused' | 'active',
+  price?: number,
+  reason?: string
+) {
+  const payload: Record<string, unknown> = { status };
+  if (price !== undefined) payload.price = price;
+  if (status === 'approved') payload.approvedAt = serverTimestamp();
+  if (reason) payload.rejectionReason = reason;
+  await updateDoc(doc(db, 'advertisements', adId), payload);
+}
+
+export async function toggleBanUserAdmin(uid: string, ban: boolean) {
+  await updateDoc(doc(db, 'users', uid), { isBanned: ban });
 }
 
 export async function toggleSavePost(
@@ -1057,8 +1186,14 @@ export async function toggleFollow(follower: UserProfile, targetUid: string, isC
   const ref = doc(db, 'follows', followId);
   if (isCurrentlyFollowing) {
     await deleteDoc(ref);
-    void updateDoc(doc(db, 'users', targetUid), { followersCount: increment(-1) }).catch(() => {});
-    void updateDoc(doc(db, 'users', follower.uid), { followingCount: increment(-1) }).catch(() => {});
+    void updateDoc(doc(db, 'users', targetUid), {
+      followersCount: increment(-1),
+      'stats.followers': increment(-1),
+    }).catch(() => {});
+    void updateDoc(doc(db, 'users', follower.uid), {
+      followingCount: increment(-1),
+      'stats.following': increment(-1),
+    }).catch(() => {});
     return false;
   }
   await setDoc(ref, {
@@ -1066,8 +1201,14 @@ export async function toggleFollow(follower: UserProfile, targetUid: string, isC
     followingId: targetUid,
     createdAt: serverTimestamp(),
   });
-  void updateDoc(doc(db, 'users', targetUid), { followersCount: increment(1) }).catch(() => {});
-  void updateDoc(doc(db, 'users', follower.uid), { followingCount: increment(1) }).catch(() => {});
+  void updateDoc(doc(db, 'users', targetUid), {
+    followersCount: increment(1),
+    'stats.followers': increment(1),
+  }).catch(() => {});
+  void updateDoc(doc(db, 'users', follower.uid), {
+    followingCount: increment(1),
+    'stats.following': increment(1),
+  }).catch(() => {});
   void createNotification({
     userId: targetUid,
     type: 'follow',
@@ -1195,9 +1336,13 @@ export async function acceptConnectionRequest(
 ) {
   await updateDoc(doc(db, 'connections', connId), { status: 'accepted' });
   void updateDoc(doc(db, 'users', accepter.uid), {
+    connectionsCount: increment(1),
+    connections: increment(1),
     'stats.connections': increment(1),
   }).catch(() => {});
   void updateDoc(doc(db, 'users', fromUserId), {
+    connectionsCount: increment(1),
+    connections: increment(1),
     'stats.connections': increment(1),
   }).catch(() => {});
   void createNotification({

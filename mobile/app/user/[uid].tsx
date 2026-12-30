@@ -19,9 +19,16 @@ import {
   getOrCreateChat,
   subscribeToUserPosts,
   toggleFollow,
+  trackProfileView,
   type Post,
 } from '../../src/lib/services';
-import { formatLocation } from '../../src/lib/age';
+import {
+  formatLocation,
+  getConnectionsCount,
+  getFollowersCount,
+  getProfileViewsCount,
+  isVerifiedUser,
+} from '../../src/lib/age';
 import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { Avatar } from '../../src/components/Avatar';
 import { PostCard } from '../../src/components/PostCard';
@@ -46,6 +53,7 @@ export default function UserProfileScreen() {
     });
     if (profile?.uid && profile.uid !== uid) {
       void checkIsFollowing(profile.uid, uid).then(setIsFollowing);
+      void trackProfileView(uid, profile.uid);
     }
     const unsub = subscribeToUserPosts(uid, setPosts);
     return () => unsub();
@@ -113,8 +121,16 @@ export default function UserProfileScreen() {
         <View style={styles.avatarBorder}>
           <Avatar uri={target.avatar} name={target.fullName} size={82} />
         </View>
-        <Text style={styles.name}>{target.fullName}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text style={styles.name}>{target.fullName}</Text>
+          {isVerifiedUser(target) && (
+            <Ionicons name="checkmark-circle" size={18} color={target.subscriptionTier === 'elite' ? colors.amber : colors.cyan} />
+          )}
+        </View>
         <Text style={styles.handle}>@{target.username}</Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 4 }}>
+          {getFollowersCount(target)} followers • {getConnectionsCount(target)} network • {getProfileViewsCount(target)} views
+        </Text>
         {Boolean(target.headline) && <Text style={styles.bio}>{target.headline}</Text>}
         {Boolean(target.bio) && <Text style={styles.bio}>{target.bio}</Text>}
         {Boolean(formatLocation(target.location)) && (

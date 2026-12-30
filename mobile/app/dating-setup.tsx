@@ -22,6 +22,8 @@ import { router } from 'expo-router';
 import { uploadMediaToCloudinary } from '../src/lib/api';
 import { updateUserProfile } from '../src/lib/services';
 import { useAuthStore } from '../src/store/useAuthStore';
+import { formatDobIso } from '../src/lib/age';
+import { DatePickerModal } from '../src/components/DatePickerModal';
 import { GradientButton } from '../src/components/GradientButton';
 import { VoiceNotePlayer } from '../src/components/VoiceNotePlayer';
 import { colors, gradients } from '../src/theme/colors';
@@ -38,6 +40,9 @@ export default function DatingSetupScreen() {
   const insets = useSafeAreaInsets();
   const { profile, setProfile } = useAuthStore();
   const [datingActive, setDatingActive] = useState(false);
+  const [dob, setDob] = useState<Date>(new Date(2000, 0, 1));
+  const [dobPicked, setDobPicked] = useState(false);
+  const [dobModalOpen, setDobModalOpen] = useState(false);
   const [stateRes, setStateRes] = useState('');
   const [cityRes, setCityRes] = useState('');
   const [goal, setGoal] = useState(GOALS[0]);
@@ -55,6 +60,13 @@ export default function DatingSetupScreen() {
   useEffect(() => {
     if (!profile) return;
     setDatingActive(Boolean(profile.datingActive));
+    if (profile.dob) {
+      const parsed = new Date(profile.dob);
+      if (!Number.isNaN(parsed.getTime())) {
+        setDob(parsed);
+        setDobPicked(true);
+      }
+    }
     setGoal(profile.datingGoals || GOALS[0]);
     setInterests((profile.datingInterests || []).join(', '));
     setExistingPhotos(profile.datingPhotos || []);
@@ -125,6 +137,7 @@ export default function DatingSetupScreen() {
       const datingPhotos = [...existingPhotos, ...uploaded];
       const updates = {
         datingActive,
+        ...(dobPicked ? { dob: formatDobIso(dob) } : {}),
         datingGoals: goal,
         datingInterests: interests.split(',').map((s) => s.trim()).filter(Boolean),
         datingPhotos,
@@ -180,6 +193,19 @@ export default function DatingSetupScreen() {
             />
           </View>
         </View>
+
+        <Text style={styles.section}>Date of Birth</Text>
+        <Pressable style={styles.card} onPress={() => setDobModalOpen(true)}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Ionicons name="calendar-outline" size={20} color={colors.rose} />
+              <Text style={{ color: dobPicked ? colors.white : colors.textDim, fontSize: 15, fontWeight: '700' }}>
+                {dobPicked ? formatDobIso(dob) : 'Tap to pick day, month & year'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
+          </View>
+        </Pressable>
 
         <Text style={styles.section}>Location (Compulsory)</Text>
         <View style={styles.card}>
@@ -286,6 +312,18 @@ export default function DatingSetupScreen() {
           style={{ marginTop: 18 }}
         />
       </ScrollView>
+
+      <DatePickerModal
+        visible={dobModalOpen}
+        value={dob}
+        maxYear={new Date().getFullYear() - 18}
+        title="Date of Birth"
+        onSelect={(d) => {
+          setDob(d);
+          setDobPicked(true);
+        }}
+        onClose={() => setDobModalOpen(false)}
+      />
     </View>
   );
 }

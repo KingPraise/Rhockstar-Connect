@@ -4,29 +4,62 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { uploadMediaToCloudinary } from '../src/lib/api';
 import { updateUserProfile } from '../src/lib/services';
+import { formatDobIso } from '../src/lib/age';
 import { useAuthStore } from '../src/store/useAuthStore';
 import { Avatar } from '../src/components/Avatar';
+import { DatePickerModal } from '../src/components/DatePickerModal';
 import { GradientButton } from '../src/components/GradientButton';
 import { colors } from '../src/theme/colors';
+
+type EditTab = 'personal' | 'professional' | 'social' | 'privacy';
 
 export default function EditProfileScreen() {
   const insets = useSafeAreaInsets();
   const { profile, setProfile } = useAuthStore();
+  const [tab, setTab] = useState<EditTab>('personal');
+
+  // Personal
   const [fullName, setFullName] = useState('');
   const [headline, setHeadline] = useState('');
   const [bio, setBio] = useState('');
-  const [skills, setSkills] = useState('');
+  const [city, setCity] = useState('');
+  const [stateLoc, setStateLoc] = useState('');
+  const [dob, setDob] = useState<Date>(new Date(2000, 0, 1));
+  const [dobPicked, setDobPicked] = useState(false);
+  const [dobOpen, setDobOpen] = useState(false);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
+
+  // Professional Mode
+  const [isProfessional, setIsProfessional] = useState(false);
+  const [professionalCategory, setProfessionalCategory] = useState('');
+  const [website, setWebsite] = useState('');
+  const [skills, setSkills] = useState('');
+  const [education, setEducation] = useState('');
+  const [certifications, setCertifications] = useState('');
+  const [portfolio, setPortfolio] = useState('');
+  const [resumeFile, setResumeFile] = useState<{ uri: string; name: string; mime?: string } | null>(null);
+
+  // Social
+  const [linkedin, setLinkedin] = useState('');
+  const [twitter, setTwitter] = useState('');
+  const [github, setGithub] = useState('');
+  const [instagram, setInstagram] = useState('');
+
+  // Privacy
+  const [visibility, setVisibility] = useState<'public' | 'connections' | 'private'>('public');
+
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -34,7 +67,33 @@ export default function EditProfileScreen() {
     setFullName(profile.fullName || '');
     setHeadline(profile.headline || '');
     setBio(profile.bio || '');
+    if (typeof profile.location === 'object' && profile.location) {
+      setCity(profile.location.city || '');
+      setStateLoc(profile.location.state || '');
+    } else if (typeof profile.location === 'string') {
+      const [c, s] = profile.location.split(',');
+      setCity(c?.trim() || '');
+      setStateLoc(s?.trim() || '');
+    }
+    if (profile.dob) {
+      const parsed = new Date(profile.dob);
+      if (!Number.isNaN(parsed.getTime())) {
+        setDob(parsed);
+        setDobPicked(true);
+      }
+    }
+    setIsProfessional(Boolean(profile.isProfessional || profile.accountType === 'employer' || profile.headline || (profile.skills?.length || 0) > 0));
+    setProfessionalCategory(profile.professionalCategory || '');
+    setWebsite(profile.website || '');
     setSkills((profile.skills || []).join(', '));
+    setEducation(profile.education || '');
+    setCertifications((profile.certifications || []).join(', '));
+    setPortfolio((profile.portfolio || []).join(', '));
+    setLinkedin(profile.socialLinks?.linkedin || '');
+    setTwitter(profile.socialLinks?.twitter || '');
+    setGithub(profile.socialLinks?.github || '');
+    setInstagram(profile.socialLinks?.instagram || '');
+    setVisibility(profile.visibility || 'public');
   }, [profile?.uid]);
 
   const pickAvatar = async () => {
@@ -51,28 +110,78 @@ export default function EditProfileScreen() {
     }
   };
 
+  const pickResume = async () => {
+    const res = await DocumentPicker.getDocumentAsync({
+      type: ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+      copyToCacheDirectory: true,
+    });
+    if (!res.canceled && res.assets?.[0]) {
+      setResumeFile({
+        uri: res.assets[0].uri,
+        name: res.assets[0].name || 'resume.pdf',
+        mime: res.assets[0].mimeType || 'application/pdf',
+      });
+    }
+  };
+
   const handleSave = async () => {
     if (!profile) return;
     setSaving(true);
     try {
       let avatar = profile.avatar;
+      let resumeUrl = profile.resumeUrl;
       if (avatarUri) {
         avatar = await uploadMediaToCloudinary(avatarUri, 'avatars', 'image');
       }
+      if (resumeFile) {
+        resumeUrl = await uploadMediaToCloudinary(
+          resumeFile.uri,
+          'posts',
+          'auto',
+          undefined,
+          resumeFile.name,
+          resumeFile.mime
+        );
+      }
+
       const updates = {
         fullName: fullName.trim() || profile.fullName,
         headline: headline.trim(),
         bio: bio.trim(),
+        location: {
+          city: city.trim(),
+          state: stateLoc.trim(),
+          country: (typeof profile.location === 'object' && profile.location?.country) || 'Nigeria',
+        },
+        ...(dobPicked ? { dob: formatDobIso(dob) } : {}),
+        isProfessional,
+        professionalCategory: professionalCategory.trim(),
+        website: website.trim(),
         skills: skills.split(',').map((s) => s.trim()).filter(Boolean),
+        education: education.trim(),
+        certifications: certifications.split(',').map((s) => s.trim()).filter(Boolean),
+        portfolio: portfolio.split(',').map((s) => s.trim()).filter(Boolean),
+        socialLinks: {
+          linkedin: linkedin.trim(),
+          twitter: twitter.trim(),
+          github: github.trim(),
+          instagram: instagram.trim(),
+        },
+        visibility,
         ...(avatar ? { avatar } : {}),
+        ...(resumeUrl ? { resumeUrl } : {}),
       };
+
       const res = await updateUserProfile(profile.uid, updates);
       if (res.success) {
         setProfile({ ...profile, ...updates });
+        Alert.alert('Saved!', 'Your profile has been updated.');
         router.back();
       } else {
         Alert.alert('Error', res.error || 'Could not update profile.');
       }
+    } catch (err) {
+      Alert.alert('Upload Failed', (err as Error).message || 'Please try again.');
     } finally {
       setSaving(false);
     }
@@ -88,26 +197,168 @@ export default function EditProfileScreen() {
         <View style={{ width: 34 }} />
       </View>
 
+      <View style={styles.tabRow}>
+        {(['personal', 'professional', 'social', 'privacy'] as const).map((t) => {
+          const active = tab === t;
+          return (
+            <Pressable
+              key={t}
+              style={[styles.tabBtn, active && styles.tabBtnActive]}
+              onPress={() => setTab(t)}
+            >
+              <Text style={[styles.tabTxt, active && { color: colors.white }]}>
+                {t === 'professional' ? 'Pro Mode' : t.charAt(0).toUpperCase() + t.slice(1)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]}>
-        <Pressable style={styles.avatarWrap} onPress={pickAvatar}>
-          <Avatar uri={avatarUri || profile?.avatar} name={fullName || 'U'} size={92} borderColor={colors.brand} />
-          <Text style={styles.changePhoto}>Change Profile Photo</Text>
-        </Pressable>
+        {tab === 'personal' && (
+          <>
+            <Pressable style={styles.avatarWrap} onPress={() => void pickAvatar()}>
+              <Avatar uri={avatarUri || profile?.avatar} name={fullName || 'Member'} size={86} borderColor={colors.brand} />
+              <Text style={styles.changePhoto}>Change Profile Photo</Text>
+            </Pressable>
 
-        <Text style={styles.label}>Full Name</Text>
-        <TextInput style={styles.input} value={fullName} onChangeText={setFullName} placeholderTextColor={colors.textDim} />
+            <Text style={styles.label}>Full Name</Text>
+            <TextInput style={styles.input} value={fullName} onChangeText={setFullName} placeholderTextColor={colors.textDim} />
 
-        <Text style={styles.label}>Headline</Text>
-        <TextInput style={styles.input} placeholder="Product Designer • Engineer" value={headline} onChangeText={setHeadline} placeholderTextColor={colors.textDim} />
+            <Text style={styles.label}>Bio</Text>
+            <TextInput
+              style={[styles.input, { minHeight: 88, textAlignVertical: 'top' }]}
+              placeholder="Tell people about yourself..."
+              value={bio}
+              onChangeText={setBio}
+              multiline
+              placeholderTextColor={colors.textDim}
+            />
 
-        <Text style={styles.label}>Bio</Text>
-        <TextInput style={[styles.input, { minHeight: 96, textAlignVertical: 'top' }]} placeholder="Tell people about yourself..." value={bio} onChangeText={setBio} multiline placeholderTextColor={colors.textDim} />
+            <Text style={styles.label}>City</Text>
+            <TextInput style={styles.input} placeholder="e.g. Lagos" value={city} onChangeText={setCity} placeholderTextColor={colors.textDim} />
 
-        <Text style={styles.label}>Skills (comma separated)</Text>
-        <TextInput style={styles.input} placeholder="React Native, Marketing, Sales..." value={skills} onChangeText={setSkills} placeholderTextColor={colors.textDim} />
+            <Text style={styles.label}>State</Text>
+            <TextInput style={styles.input} placeholder="e.g. Lagos State" value={stateLoc} onChangeText={setStateLoc} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Date of Birth</Text>
+            <Pressable style={styles.input} onPress={() => setDobOpen(true)}>
+              <Text style={{ color: dobPicked ? colors.white : colors.textDim, fontSize: 15 }}>
+                {dobPicked ? formatDobIso(dob) : 'Tap to pick day, month & year'}
+              </Text>
+            </Pressable>
+          </>
+        )}
+
+        {tab === 'professional' && (
+          <>
+            <View style={styles.proCard}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.proTitle}>Professional Mode</Text>
+                <Text style={styles.proSub}>
+                  Showcase your headline, skills, education, certifications, portfolio & CV on your profile.
+                </Text>
+              </View>
+              <Switch
+                value={isProfessional}
+                onValueChange={setIsProfessional}
+                trackColor={{ true: colors.cyan, false: '#334155' }}
+              />
+            </View>
+
+            <Text style={styles.label}>Category / Industry</Text>
+            <TextInput style={styles.input} placeholder="e.g. Software, Design, Music, Finance..." value={professionalCategory} onChangeText={setProfessionalCategory} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Professional Headline</Text>
+            <TextInput style={styles.input} placeholder="Product Designer • Engineer" value={headline} onChangeText={setHeadline} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Skills (comma separated)</Text>
+            <TextInput style={styles.input} placeholder="React Native, Marketing, Sales..." value={skills} onChangeText={setSkills} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Education</Text>
+            <TextInput style={styles.input} placeholder="B.Sc Computer Science..." value={education} onChangeText={setEducation} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Certifications (comma separated)</Text>
+            <TextInput style={styles.input} placeholder="AWS, Google UX, PMP..." value={certifications} onChangeText={setCertifications} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Portfolio Links (comma separated)</Text>
+            <TextInput style={styles.input} placeholder="https://behance.net/..., https://..." autoCapitalize="none" value={portfolio} onChangeText={setPortfolio} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Website</Text>
+            <TextInput style={styles.input} placeholder="https://yoursite.com" autoCapitalize="none" value={website} onChangeText={setWebsite} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Resume / CV (PDF / DOCX)</Text>
+            <Pressable style={styles.cvBtn} onPress={() => void pickResume()}>
+              <Ionicons name="document-attach-outline" size={18} color={colors.cyan} />
+              <Text style={{ color: colors.cyan, fontWeight: '700', fontSize: 13.5 }}>
+                {resumeFile ? resumeFile.name : profile?.resumeUrl ? 'Update Uploaded Resume' : 'Upload Resume PDF'}
+              </Text>
+            </Pressable>
+          </>
+        )}
+
+        {tab === 'social' && (
+          <>
+            <Text style={styles.label}>LinkedIn</Text>
+            <TextInput style={styles.input} placeholder="https://linkedin.com/in/..." autoCapitalize="none" value={linkedin} onChangeText={setLinkedin} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>X / Twitter</Text>
+            <TextInput style={styles.input} placeholder="https://x.com/..." autoCapitalize="none" value={twitter} onChangeText={setTwitter} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>GitHub</Text>
+            <TextInput style={styles.input} placeholder="https://github.com/..." autoCapitalize="none" value={github} onChangeText={setGithub} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Instagram</Text>
+            <TextInput style={styles.input} placeholder="https://instagram.com/..." autoCapitalize="none" value={instagram} onChangeText={setInstagram} placeholderTextColor={colors.textDim} />
+          </>
+        )}
+
+        {tab === 'privacy' && (
+          <View style={{ gap: 10 }}>
+            <Text style={styles.label}>Profile Visibility</Text>
+            {(['public', 'connections', 'private'] as const).map((v) => {
+              const active = visibility === v;
+              return (
+                <Pressable
+                  key={v}
+                  style={[styles.visCard, active && styles.visActive]}
+                  onPress={() => setVisibility(v)}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.visTitle}>{v.charAt(0).toUpperCase() + v.slice(1)}</Text>
+                    <Text style={styles.visSub}>
+                      {v === 'public'
+                        ? 'Anyone on Rhockstar Connect can view your profile'
+                        : v === 'connections'
+                          ? 'Only accepted connections can view full details'
+                          : 'Keep your profile hidden from general discovery'}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={active ? 'radio-button-on' : 'radio-button-off'}
+                    size={20}
+                    color={active ? colors.brandBright : colors.textDim}
+                  />
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
 
         <GradientButton title="Save Changes" onPress={handleSave} loading={saving} style={{ marginTop: 18 }} />
       </ScrollView>
+
+      <DatePickerModal
+        visible={dobOpen}
+        value={dob}
+        maxYear={new Date().getFullYear()}
+        title="Date of Birth"
+        onSelect={(d) => {
+          setDob(d);
+          setDobPicked(true);
+        }}
+        onClose={() => setDobOpen(false)}
+      />
     </View>
   );
 }
@@ -125,10 +376,28 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   title: { color: colors.white, fontSize: 17, fontWeight: '800' },
-  scroll: { padding: 18, gap: 10 },
-  avatarWrap: { alignItems: 'center', marginBottom: 12, gap: 8 },
-  changePhoto: { color: colors.brandBright, fontSize: 13.5, fontWeight: '700' },
-  label: { color: colors.textMuted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginTop: 6 },
+  tabRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: colors.input,
+    alignItems: 'center',
+  },
+  tabBtnActive: { backgroundColor: colors.brand },
+  tabTxt: { color: colors.textMuted, fontSize: 11.5, fontWeight: '800' },
+  scroll: { padding: 16, gap: 9 },
+  avatarWrap: { alignItems: 'center', marginBottom: 8, gap: 8 },
+  changePhoto: { color: colors.brandBright, fontSize: 13, fontWeight: '700' },
+  label: { color: colors.textMuted, fontSize: 11.5, fontWeight: '700', textTransform: 'uppercase', marginTop: 5 },
   input: {
     backgroundColor: colors.input,
     borderRadius: 12,
@@ -136,6 +405,43 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: 13,
     color: colors.white,
-    fontSize: 15,
+    fontSize: 14.5,
   },
+  proCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.cyanSoft,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.35)',
+    marginBottom: 4,
+  },
+  proTitle: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  proSub: { color: colors.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 2 },
+  cvBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 13,
+    borderRadius: 12,
+    backgroundColor: colors.cyanSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.35)',
+  },
+  visCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  visActive: { borderColor: colors.brandBright, backgroundColor: colors.brandSoft },
+  visTitle: { color: colors.white, fontSize: 14.5, fontWeight: '800' },
+  visSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
 });

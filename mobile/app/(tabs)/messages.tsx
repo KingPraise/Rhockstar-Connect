@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import {
   createCommunity,
@@ -25,7 +25,7 @@ import {
   type ChatThread,
   type Community,
 } from '../../src/lib/services';
-import { timeAgo } from '../../src/lib/age';
+import { isUserActuallyOnline, isVerifiedUser, timeAgo } from '../../src/lib/age';
 import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { BrandHeader } from '../../src/components/BrandHeader';
 import { Avatar } from '../../src/components/Avatar';
@@ -35,8 +35,11 @@ import { colors } from '../../src/theme/colors';
 type MsgTab = 'dms' | 'communities' | 'leaderboard';
 
 export default function MessagesScreen() {
+  const params = useLocalSearchParams<{ tab?: string; createCommunity?: string }>();
   const { profile, setUnreadMessages } = useAuthStore();
-  const [tab, setTab] = useState<MsgTab>('dms');
+  const [tab, setTab] = useState<MsgTab>(
+    params.tab === 'communities' ? 'communities' : params.tab === 'leaderboard' ? 'leaderboard' : 'dms'
+  );
   const [showArchived, setShowArchived] = useState(false);
   const [chats, setChats] = useState<ChatThread[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
@@ -80,6 +83,13 @@ export default function MessagesScreen() {
     void fetchCommunities().then(setCommunities);
     return () => unsub();
   }, [profile?.uid]);
+
+  useEffect(() => {
+    if (params.createCommunity === '1') {
+      setTab('communities');
+      setNewCommOpen(true);
+    }
+  }, [params.createCommunity]);
 
   useEffect(() => {
     if (tab === 'leaderboard' && leaders.length === 0) {
@@ -249,7 +259,7 @@ export default function MessagesScreen() {
             onPress={() => setTab('communities')}
           >
             <Text style={[styles.segText, tab === 'communities' && { color: colors.white }]}>
-              Groups ({communities.length})
+              Communities ({communities.length})
             </Text>
           </Pressable>
           <Pressable
@@ -295,10 +305,14 @@ export default function MessagesScreen() {
           data={visibleChats}
           keyExtractor={(c) => c.id}
           contentContainerStyle={styles.list}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          removeClippedSubviews={false}
           renderItem={({ item }) => {
             const partnerId = item.participants.find((id) => id !== profile?.uid) || '';
             const partner = usersMap[partnerId];
             const unread = (profile?.uid && item.unreadCount?.[profile.uid]) || 0;
+            const actuallyOnline = isUserActuallyOnline(partner);
             return (
               <Swipeable
                 ref={(r) => {
@@ -306,6 +320,8 @@ export default function MessagesScreen() {
                 }}
                 renderRightActions={() => renderRightActions(item)}
                 overshootRight={false}
+                dragOffsetFromRight={-24}
+                friction={2}
               >
                 <Pressable
                   style={({ pressed }) => [styles.row, pressed && { opacity: 0.85 }]}
@@ -313,13 +329,22 @@ export default function MessagesScreen() {
                 >
                   <View>
                     <Avatar uri={partner?.avatar} name={partner?.fullName || 'Member'} size={48} />
-                    {partner?.isOnline && <View style={styles.onlineDot} />}
+                    {actuallyOnline && <View style={styles.onlineDot} />}
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={styles.rowTop}>
-                      <Text style={styles.name} numberOfLines={1}>
-                        {partner?.fullName || 'Conversation'}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, marginRight: 8 }}>
+                        <Text style={styles.name} numberOfLines={1}>
+                          {partner?.fullName || 'Conversation'}
+                        </Text>
+                        {isVerifiedUser(partner) && (
+                          <Ionicons
+                            name="checkmark-circle"
+                            size={14}
+                            color={partner?.subscriptionTier === 'elite' ? colors.amber : colors.cyan}
+                          />
+                        )}
+                      </View>
                       <Text style={styles.time}>{timeAgo(item.lastMessageTime)}</Text>
                     </View>
                     <View style={styles.rowBottom}>
@@ -411,7 +436,16 @@ export default function MessagesScreen() {
               </View>
               <Avatar uri={item.avatar} name={item.fullName} size={44} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.name} numberOfLines={1}>{item.fullName}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Text style={styles.name} numberOfLines={1}>{item.fullName}</Text>
+                  {isVerifiedUser(item) && (
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={13}
+                      color={item.subscriptionTier === 'elite' ? colors.amber : colors.cyan}
+                    />
+                  )}
+                </View>
                 <Text style={styles.preview}>
                   @{item.username} • {item.stardomRank || 'Explorer'}
                 </Text>
@@ -460,7 +494,16 @@ export default function MessagesScreen() {
                 <Pressable style={styles.modalUserRow} onPress={() => void handleStartChat(item)}>
                   <Avatar uri={item.avatar} name={item.fullName} size={40} />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.name}>{item.fullName}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <Text style={styles.name}>{item.fullName}</Text>
+                      {isVerifiedUser(item) && (
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={13}
+                          color={item.subscriptionTier === 'elite' ? colors.amber : colors.cyan}
+                        />
+                      )}
+                    </View>
                     <Text style={styles.preview}>@{item.username}</Text>
                   </View>
                   <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.brandBright} />

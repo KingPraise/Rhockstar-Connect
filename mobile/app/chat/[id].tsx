@@ -41,6 +41,8 @@ import { Avatar } from '../../src/components/Avatar';
 import { VoiceNotePlayer } from '../../src/components/VoiceNotePlayer';
 import { ImageViewerModal } from '../../src/components/ImageViewerModal';
 import { colors } from '../../src/theme/colors';
+import { isUserActuallyOnline, isVerifiedUser } from '../../src/lib/age';
+import { saveMediaToGallery } from '../../src/lib/download';
 
 export default function ChatDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -54,6 +56,7 @@ export default function ChatDetailScreen() {
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  const [selectedMsg, setSelectedMsg] = useState<ChatMessage | null>(null);
 
   // Voice Note Recorder
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -238,46 +241,10 @@ export default function ChatDetailScreen() {
     setIsRecording(false);
   };
 
-  const handleLongPress = (msg: ChatMessage) => {
+  const handleMessageOptions = (msg: ChatMessage) => {
     if (!id || !profile || msg.isDeleted) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const isMine = msg.senderId === profile.uid;
-    Alert.alert('Message Options', undefined, [
-      {
-        text: 'Reply',
-        onPress: () => {
-          setEditingMsg(null);
-          setReplyTo(msg);
-        },
-      },
-      ...(isMine && msg.type === 'text'
-        ? [
-            {
-              text: 'Edit',
-              onPress: () => {
-                setReplyTo(null);
-                setEditingMsg(msg);
-                setText(msg.text || '');
-              },
-            },
-          ]
-        : []),
-      {
-        text: 'Delete for Me',
-        style: 'destructive' as const,
-        onPress: () => void deleteChatMessageForMe(id, msg.id, profile.uid),
-      },
-      ...(isMine
-        ? [
-            {
-              text: 'Delete for Everyone',
-              style: 'destructive' as const,
-              onPress: () => void deleteChatMessageForEveryone(id, msg.id),
-            },
-          ]
-        : []),
-      { text: 'Cancel', style: 'cancel' as const },
-    ]);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setSelectedMsg(msg);
   };
 
   const renderTicks = (msg: ChatMessage) => {
@@ -303,12 +270,21 @@ export default function ChatDetailScreen() {
         >
           <View>
             <Avatar uri={partner?.avatar} name={partner?.fullName || 'Chat'} size={36} />
-            {partner?.isOnline && <View style={styles.onlineDot} />}
+            {isUserActuallyOnline(partner) && <View style={styles.onlineDot} />}
           </View>
           <View>
-            <Text style={styles.partnerName}>{partner?.fullName || 'Conversation'}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text style={styles.partnerName}>{partner?.fullName || 'Conversation'}</Text>
+              {isVerifiedUser(partner) && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={14}
+                  color={partner?.subscriptionTier === 'elite' ? colors.amber : colors.cyan}
+                />
+              )}
+            </View>
             <Text style={styles.partnerSub}>
-              {partner?.isOnline ? 'Online now' : `@${partner?.username || 'member'}`}
+              {isUserActuallyOnline(partner) ? 'Online now' : `@${partner?.username || 'member'}`}
             </Text>
           </View>
         </Pressable>
@@ -327,8 +303,9 @@ export default function ChatDetailScreen() {
             const mine = item.senderId === profile?.uid;
             return (
               <Pressable
-                onLongPress={() => handleLongPress(item)}
-                delayLongPress={260}
+                onPress={() => handleMessageOptions(item)}
+                onLongPress={() => handleMessageOptions(item)}
+                delayLongPress={240}
                 style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleOther]}
               >
                 {Boolean(item.replyToText) && !item.isDeleted && (
@@ -507,6 +484,101 @@ export default function ChatDetailScreen() {
           onClose={() => setViewerUrl(null)}
         />
       )}
+
+      {/* Message Options Bottom Sheet (opens on BOTH tap AND long-press!) */}
+      <Modal
+        visible={Boolean(selectedMsg)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedMsg(null)}
+      >
+        <Pressable style={styles.attachBackdrop} onPress={() => setSelectedMsg(null)}>
+          <View style={[styles.attachSheet, { paddingBottom: insets.bottom + 18, gap: 6 }]}>
+            <Text style={styles.attachTitle}>Message Options</Text>
+            {selectedMsg && profile && id && (
+              <>
+                <Pressable
+                  style={styles.optRow}
+                  onPress={() => {
+                    const m = selectedMsg;
+                    setSelectedMsg(null);
+                    setEditingMsg(null);
+                    setReplyTo(m);
+                  }}
+                >
+                  <Ionicons name="return-up-back" size={19} color={colors.cyan} />
+                  <Text style={styles.optTxt}>Reply</Text>
+                </Pressable>
+                {selectedMsg.type === 'image' && Boolean(selectedMsg.mediaUrl) && (
+                  <>
+                    <Pressable
+                      style={styles.optRow}
+                      onPress={() => {
+                        const url = selectedMsg.mediaUrl!;
+                        setSelectedMsg(null);
+                        setViewerUrl(url);
+                      }}
+                    >
+                      <Ionicons name="expand-outline" size={19} color={colors.brandBright} />
+                      <Text style={styles.optTxt}>View Fullscreen / Zoom</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.optRow}
+                      onPress={() => {
+                        const url = selectedMsg.mediaUrl!;
+                        setSelectedMsg(null);
+                        void saveMediaToGallery(url, 'image');
+                      }}
+                    >
+                      <Ionicons name="download-outline" size={19} color={colors.emerald} />
+                      <Text style={styles.optTxt}>Download Picture</Text>
+                    </Pressable>
+                  </>
+                )}
+                {selectedMsg.senderId === profile.uid && selectedMsg.type === 'text' && (
+                  <Pressable
+                    style={styles.optRow}
+                    onPress={() => {
+                      const m = selectedMsg;
+                      setSelectedMsg(null);
+                      setReplyTo(null);
+                      setEditingMsg(m);
+                      setText(m.text || '');
+                    }}
+                  >
+                    <Ionicons name="pencil-outline" size={19} color={colors.amber} />
+                    <Text style={styles.optTxt}>Edit Message</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  style={styles.optRow}
+                  onPress={() => {
+                    const mid = selectedMsg.id;
+                    setSelectedMsg(null);
+                    void deleteChatMessageForMe(id, mid, profile.uid);
+                  }}
+                >
+                  <Ionicons name="trash-outline" size={19} color={colors.rose} />
+                  <Text style={[styles.optTxt, { color: colors.rose }]}>Delete for Me</Text>
+                </Pressable>
+                {selectedMsg.senderId === profile.uid && (
+                  <Pressable
+                    style={styles.optRow}
+                    onPress={() => {
+                      const mid = selectedMsg.id;
+                      setSelectedMsg(null);
+                      void deleteChatMessageForEveryone(id, mid);
+                    }}
+                  >
+                    <Ionicons name="trash" size={19} color={colors.rose} />
+                    <Text style={[styles.optTxt, { color: colors.rose }]}>Delete for Everyone</Text>
+                  </Pressable>
+                )}
+              </>
+            )}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -656,4 +728,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   attachLbl: { color: colors.textSecondary, fontSize: 12.5, fontWeight: '700' },
+  optRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+  },
+  optTxt: { color: colors.white, fontSize: 14.5, fontWeight: '700' },
 });

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  Alert,
+  ActivityIndicator,
   Dimensions,
   FlatList,
   Modal,
@@ -8,17 +8,111 @@ import {
   StyleSheet,
   Text,
   View,
-  ActivityIndicator,
 } from 'react-native';
 import { Image } from 'expo-image';
-import * as FileSystem from 'expo-file-system/legacy';
-import * as MediaLibrary from 'expo-media-library';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Haptics from 'expo-haptics';
+import { saveMediaToGallery } from '../lib/download';
 import { colors } from '../theme/colors';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+
+function ZoomableImage({ uri }: { uri: string }) {
+  const scale = useSharedValue(1);
+  const savedScale = useSharedValue(1);
+  const tx = useSharedValue(0);
+  const ty = useSharedValue(0);
+  const savedTx = useSharedValue(0);
+  const savedTy = useSharedValue(0);
+
+  const reset = () => {
+    'worklet';
+    scale.value = withSpring(1, { damping: 16, stiffness: 180 });
+    savedScale.value = 1;
+    tx.value = withSpring(0, { damping: 16, stiffness: 180 });
+    ty.value = withSpring(0, { damping: 16, stiffness: 180 });
+    savedTx.value = 0;
+    savedTy.value = 0;
+  };
+
+  const pinch = Gesture.Pinch()
+    .onUpdate((e) => {
+      const next = Math.min(4, Math.max(0.85, savedScale.value * e.scale));
+      scale.value = next;
+    })
+    .onEnd(() => {
+      if (scale.value <= 1.05) {
+        reset();
+      } else {
+        savedScale.value = scale.value;
+      }
+    });
+
+  const pan = Gesture.Pan()
+    .minPointers(1)
+    .onUpdate((e) => {
+      if (savedScale.value > 1.05) {
+        const maxX = ((savedScale.value - 1) * SCREEN_W) / 2;
+        const maxY = ((savedScale.value - 1) * SCREEN_H * 0.72) / 2;
+        tx.value = Math.min(maxX, Math.max(-maxX, savedTx.value + e.translationX));
+        ty.value = Math.min(maxY, Math.max(-maxY, savedTy.value + e.translationY));
+      }
+    })
+    .onEnd(() => {
+      savedTx.value = tx.value;
+      savedTy.value = ty.value;
+    });
+
+  const doubleTap = Gesture.Tap()
+    .numberOfTaps(2)
+    .onEnd((e) => {
+      if (savedScale.value > 1.1) {
+        reset();
+      } else {
+        const target = 2.4;
+        scale.value = withTiming(target, { duration: 220 });
+        savedScale.value = target;
+        const offsetX = (SCREEN_W / 2 - e.x) * (target - 1) * 0.6;
+        const offsetY = (SCREEN_H * 0.39 - e.y) * (target - 1) * 0.6;
+        tx.value = withTiming(offsetX, { duration: 220 });
+        ty.value = withTiming(offsetY, { duration: 220 });
+        savedTx.value = offsetX;
+        savedTy.value = offsetY;
+      }
+    });
+
+  const composed = Gesture.Simultaneous(doubleTap, Gesture.Simultaneous(pinch, pan));
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: tx.value },
+      { translateY: ty.value },
+      { scale: scale.value },
+    ],
+  }));
+
+  return (
+    <View style={styles.page}>
+      <GestureDetector gesture={composed}>
+        <Animated.View style={[styles.zoomWrap, animStyle]}>
+          <Image
+            source={{ uri }}
+            style={{ width: SCREEN_W, height: SCREEN_H * 0.78 }}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+          />
+        </Animated.View>
+      </GestureDetector>
+    </View>
+  );
+}
 
 interface ImageViewerModalProps {
   visible: boolean;
@@ -37,26 +131,16 @@ export function ImageViewerModal({
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    setCurrentIndex(initialIndex);
+  }, [initialIndex, visible]);
+
   const handleSave = async () => {
     const uri = images[currentIndex];
     if (!uri || saving) return;
     setSaving(true);
-    try {
-      const perm = await MediaLibrary.requestPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('Permission Needed', 'Please allow gallery permission to save photos.');
-        return;
-      }
-      const fileUri = `${FileSystem.cacheDirectory}rhockstar_${Date.now()}.jpg`;
-      const downloaded = await FileSystem.downloadAsync(uri, fileUri);
-      await MediaLibrary.saveToLibraryAsync(downloaded.uri);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert('Saved!', 'Picture saved directly to your gallery.');
-    } catch {
-      Alert.alert('Save Failed', 'Could not download this picture. Please try again.');
-    } finally {
-      setSaving(false);
-    }
+    await saveMediaToGallery(uri, 'image');
+    setSaving(false);
   };
 
   if (!visible || images.length === 0) return null;
@@ -69,15 +153,14 @@ export function ImageViewerModal({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.root}>
-        {/* Top bar */}
+      <GestureHandlerRootView style={styles.root}>
         <View style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
           <Text style={styles.counter}>
-            {images.length > 1 ? `${currentIndex + 1} / ${images.length}` : ''}
+            {images.length > 1 ? `${currentIndex + 1} / ${images.length}` : 'Pinch or double-tap to zoom'}
           </Text>
 
           <View style={styles.controls}>
-            <Pressable style={styles.ctrlBtn} onPress={handleSave} disabled={saving}>
+            <Pressable style={styles.ctrlBtn} onPress={() => void handleSave()} disabled={saving}>
               {saving ? (
                 <ActivityIndicator size="small" color={colors.emerald} />
               ) : (
@@ -90,7 +173,6 @@ export function ImageViewerModal({
           </View>
         </View>
 
-        {/* Swipeable gallery (zero arrow buttons) */}
         <FlatList
           data={images}
           horizontal
@@ -107,19 +189,9 @@ export function ImageViewerModal({
             const idx = Math.round(e.nativeEvent.contentOffset.x / SCREEN_W);
             setCurrentIndex(idx);
           }}
-          renderItem={({ item }) => (
-            <Pressable style={styles.page} onPress={onClose}>
-              <Image
-                source={{ uri: item }}
-                style={{ width: SCREEN_W, height: SCREEN_H * 0.78 }}
-                contentFit="contain"
-                cachePolicy="memory-disk"
-              />
-            </Pressable>
-          )}
+          renderItem={({ item }) => <ZoomableImage uri={item} />}
         />
 
-        {/* Dots indicator */}
         {images.length > 1 && (
           <View style={[styles.dots, { paddingBottom: insets.bottom + 20 }]}>
             {images.map((_, idx) => (
@@ -130,7 +202,7 @@ export function ImageViewerModal({
             ))}
           </View>
         )}
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -138,7 +210,7 @@ export function ImageViewerModal({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.97)',
+    backgroundColor: 'rgba(0,0,0,0.98)',
   },
   topBar: {
     position: 'absolute',
@@ -154,7 +226,7 @@ const styles = StyleSheet.create({
   },
   counter: {
     color: colors.white,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   controls: {
@@ -165,15 +237,22 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(15,23,42,0.85)',
+    backgroundColor: 'rgba(15,23,42,0.88)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
+    borderColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   page: {
     width: SCREEN_W,
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  zoomWrap: {
+    width: SCREEN_W,
+    height: SCREEN_H * 0.78,
     alignItems: 'center',
     justifyContent: 'center',
   },

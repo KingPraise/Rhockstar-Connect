@@ -1,3 +1,4 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import { auth } from './firebase';
 
 export const API_BASE_URL = (
@@ -15,6 +16,12 @@ export async function getAuthHeader(): Promise<Record<string, string>> {
   }
 }
 
+/**
+ * Native multipart uploader using expo-file-system/legacy FileSystem.uploadAsync.
+ * Completely eliminates React Native 0.88 / Expo 58 WinterCG FormData
+ * "Unsupported format for DataPart implementation" errors on Android & iOS,
+ * and streams large images, 5-minute videos, voice notes, and PDFs directly from disk.
+ */
 export async function uploadMediaToCloudinary(
   uri: string,
   folder: 'posts' | 'avatars' | 'covers' | 'dating_photos' | 'dating_voice' | 'messages' | 'ads_media' | 'ads_logos',
@@ -54,13 +61,21 @@ export async function uploadMediaToCloudinary(
     throw new Error('Cloudinary upload configuration is missing.');
   }
 
-  // 2. Upload file directly from native device URI to Cloudinary
+  // 2. Ensure Android content:// URIs are copied to cache as file:// for OkHttp multipart reliability
+  let uploadUri = uri;
   const filename =
     overrideName ||
-    uri.split('/').pop() ||
-    (resourceType === 'video' ? 'video.mp4' : resourceType === 'auto' ? 'voice.m4a' : 'photo.jpg');
+    uri.split('/').pop()?.split('?')[0] ||
+    (resourceType === 'video' ? 'video.mp4' : resourceType === 'auto' ? 'file.m4a' : 'photo.jpg');
   const match = /\.(\w+)$/.exec(filename);
-  const ext = match ? match[1].toLowerCase() : resourceType === 'video' ? 'mp4' : resourceType === 'auto' ? 'm4a' : 'jpg';
+  const ext = match
+    ? match[1].toLowerCase()
+    : resourceType === 'video'
+      ? 'mp4'
+      : resourceType === 'auto'
+        ? 'm4a'
+        : 'jpg';
+
   const mimeType =
     overrideMime ||
     (resourceType === 'video'
@@ -70,47 +85,58 @@ export async function uploadMediaToCloudinary(
           ? 'application/pdf'
           : ext === 'm4a' || ext === 'mp4'
             ? 'audio/mp4'
-            : ext === 'doc' || ext === 'docx'
-              ? 'application/octet-stream'
-              : `audio/${ext}`
+            : ext === 'mp3'
+              ? 'audio/mpeg'
+              : ext === 'doc' || ext === 'docx'
+                ? 'application/octet-stream'
+                : `audio/${ext}`
         : `image/${ext === 'jpg' ? 'jpeg' : ext}`);
 
-  const formData = new FormData();
-  formData.append('file', { uri, name: filename, type: mimeType } as unknown as Blob);
-  formData.append('api_key', apiKey);
-  formData.append('timestamp', String(timestamp));
-  formData.append('signature', signature);
-  formData.append('folder', signedFolder);
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(
-    () => controller.abort(),
-    resourceType === 'video' ? 180000 : 45000
-  );
-
-  try {
-    const uploadRes = await fetch(
-      `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`,
-      {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      }
-    );
-
-    if (!uploadRes.ok) {
-      throw new Error('Failed to upload media to Cloudinary.');
+  if (uri.startsWith('content://') && FileSystem.cacheDirectory) {
+    try {
+      const localCopy = `${FileSystem.cacheDirectory}upload_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+      await FileSystem.copyAsync({ from: uri, to: localCopy });
+      uploadUri = localCopy;
+    } catch {
+      // Fallback to original content:// URI if copy fails
     }
-
-    const data = await uploadRes.json();
-    let finalUrl: string = data.secure_url;
-    if (resourceType === 'image' && finalUrl.includes('/upload/')) {
-      finalUrl = finalUrl.replace('/upload/', '/upload/q_auto,f_auto/');
-    }
-    return finalUrl;
-  } finally {
-    clearTimeout(timeoutId);
   }
+
+  // 3. Upload directly from native filesystem (no JS FormData { uri, name, type }!)
+  const endpoint = `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/upload`;
+  const uploadResult = await FileSystem.uploadAsync(endpoint, uploadUri, {
+    httpMethod: 'POST',
+    uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+    fieldName: 'file',
+    mimeType,
+    parameters: {
+      api_key: String(apiKey),
+      timestamp: String(timestamp),
+      signature: String(signature),
+      folder: String(signedFolder),
+    },
+  });
+
+  if (uploadResult.status < 200 || uploadResult.status >= 300) {
+    let errMsg = `Upload failed (${uploadResult.status})`;
+    try {
+      const parsed = JSON.parse(uploadResult.body || '{}');
+      if (parsed?.error?.message) errMsg = parsed.error.message;
+    } catch {
+      // ignore JSON parse error
+    }
+    throw new Error(errMsg);
+  }
+
+  const data = JSON.parse(uploadResult.body || '{}');
+  let finalUrl: string = data.secure_url || '';
+  if (!finalUrl) {
+    throw new Error('Upload succeeded but Cloudinary returned no media URL.');
+  }
+  if (resourceType === 'image' && finalUrl.includes('/upload/')) {
+    finalUrl = finalUrl.replace('/upload/', '/upload/q_auto,f_auto/');
+  }
+  return finalUrl;
 }
 
 export async function dispatchPushNotification(params: {
