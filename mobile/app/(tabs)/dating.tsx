@@ -402,6 +402,7 @@ export default function DatingScreen() {
         </View>
       ) : tab === 'discover' ? (
         <FlatList
+          key="discover-grid"
           data={filteredProspects}
           numColumns={2}
           keyExtractor={(item) => item.uid}
@@ -501,6 +502,7 @@ export default function DatingScreen() {
         />
       ) : tab === 'interested' ? (
         <FlatList
+          key="interested-list"
           data={interested}
           keyExtractor={(m) => m.uid}
           onScroll={onScroll}
@@ -542,6 +544,7 @@ export default function DatingScreen() {
         />
       ) : (
         <FlatList
+          key="matches-list"
           data={activeMatches}
           keyExtractor={(m) => m.matchId}
           onScroll={onScroll}

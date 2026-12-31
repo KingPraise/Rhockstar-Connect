@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,30 +8,58 @@ import { colors } from '../theme/colors';
 export function OfflineBanner() {
   const insets = useSafeAreaInsets();
   const [offline, setOffline] = useState(false);
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const check = async () => {
+  const probeOnce = async (): Promise<boolean> => {
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), 8000);
     try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 5000);
       await fetch(`${API_BASE_URL}/api/public/stats`, {
         method: 'HEAD',
         signal: controller.signal,
       });
-      clearTimeout(t);
-      setOffline(false);
+      return true;
     } catch {
-      setOffline(true);
+      return false;
+    } finally {
+      clearTimeout(t);
     }
+  };
+
+  const check = async (immediate = false) => {
+    const ok = await probeOnce();
+    if (ok) {
+      setOffline(false);
+      return;
+    }
+    if (immediate) {
+      setOffline(true);
+      return;
+    }
+    // Retry once after 2s so Android resume / Doze socket wake-up never triggers a false banner
+    await new Promise((r) => setTimeout(r, 2000));
+    const retryOk = await probeOnce();
+    setOffline(!retryOk);
   };
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') void check();
+      if (resumeTimerRef.current) {
+        clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = null;
+      }
+      if (s === 'active') {
+        // Give Android ~1.8s to wake up network sockets after returning from background
+        resumeTimerRef.current = setTimeout(() => {
+          void check(false);
+        }, 1800);
+      }
     });
-    const timer = setInterval(() => void check(), 45000);
+    const timer = setInterval(() => void check(false), 60000);
     return () => {
       sub.remove();
       clearInterval(timer);
+      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
     };
   }, []);
 
@@ -41,7 +69,7 @@ export function OfflineBanner() {
     <View style={[styles.bar, { paddingTop: insets.top + 6 }]}>
       <Ionicons name="cloud-offline-outline" size={16} color={colors.white} />
       <Text style={styles.txt}>You appear to be offline — some live updates may pause.</Text>
-      <Pressable onPress={() => void check()} style={styles.retry}>
+      <Pressable onPress={() => void check(true)} style={styles.retry}>
         <Text style={styles.retryTxt}>Retry</Text>
       </Pressable>
     </View>
