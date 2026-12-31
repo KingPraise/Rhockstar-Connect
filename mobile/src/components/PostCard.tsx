@@ -37,9 +37,10 @@ import { saveMediaToGallery } from '../lib/download';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuthStore, type UserProfile } from '../store/useAuthStore';
-import { timeAgo } from '../lib/age';
+import { isVerifiedUser, timeAgo } from '../lib/age';
 import { colors } from '../theme/colors';
 import { Avatar } from './Avatar';
+import { promptGuestAuth } from './AuthRequiredModal';
 import { ImageViewerModal } from './ImageViewerModal';
 import { ReportModal } from './ReportModal';
 import { VideoPostPlayer } from './VideoPostPlayer';
@@ -88,7 +89,10 @@ export function PostCard({
   }));
 
   const handleLike = async () => {
-    if (!profile) return;
+    if (!profile) {
+      promptGuestAuth('like posts');
+      return;
+    }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     heartScale.value = withSequence(
       withSpring(1.38, { damping: 8, stiffness: 320 }),
@@ -110,7 +114,10 @@ export function PostCard({
   };
 
   const handleSave = async () => {
-    if (!profile) return;
+    if (!profile) {
+      promptGuestAuth('save posts');
+      return;
+    }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const saved = await toggleSavePost(profile.uid, post.id, isSaved).catch(() => isSaved);
     const current = profile.savedPosts || [];
@@ -142,7 +149,10 @@ export function PostCard({
   };
 
   const handleOptions = () => {
-    if (!profile) return;
+    if (!profile) {
+      promptGuestAuth('access post options');
+      return;
+    }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setOptionsOpen(true);
   };
@@ -497,7 +507,16 @@ export function PostCard({
                   >
                     <Avatar uri={item.avatar} name={item.fullName} size={38} />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.likerName}>{item.fullName}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <Text style={styles.likerName}>{item.fullName}</Text>
+                        {isVerifiedUser(item) && (
+                          <Ionicons
+                            name="checkmark-circle"
+                            size={13}
+                            color={item.subscriptionTier === 'elite' ? colors.amber : colors.cyan}
+                          />
+                        )}
+                      </View>
                       <Text style={styles.likerHandle}>@{item.username}</Text>
                     </View>
                   </Pressable>
@@ -624,6 +643,7 @@ export function PostCard({
           targetType="post"
           reporterId={profile.uid}
           targetLabel="post"
+          targetUserId={post.userId}
         />
       )}
     </Animated.View>

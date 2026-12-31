@@ -3,6 +3,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -42,6 +43,9 @@ export default function LoginScreen() {
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [sendingReset, setSendingReset] = useState(false);
 
   const orbFloat = useSharedValue(0);
 
@@ -87,16 +91,27 @@ export default function LoginScreen() {
     }
   };
 
-  const handleForgot = async () => {
-    if (!identifier.includes('@')) {
-      Alert.alert('Enter Email', 'Please type your email address above first so we can send a reset link.');
+  const handleForgot = () => {
+    setForgotEmail(identifier.includes('@') ? identifier.trim() : '');
+    setForgotOpen(true);
+  };
+
+  const submitForgot = async () => {
+    if (!forgotEmail.includes('@') || sendingReset) {
+      Alert.alert('Valid Email Required', 'Please enter a valid email address.');
       return;
     }
-    const res = await resetPassword(identifier);
-    if (res.success) {
-      Alert.alert('Reset Link Sent', `Check ${identifier.trim()} for your password reset instructions.`);
-    } else {
-      Alert.alert('Could Not Send', res.error || 'Please try again.');
+    setSendingReset(true);
+    try {
+      const res = await resetPassword(forgotEmail.trim());
+      if (res.success) {
+        setForgotOpen(false);
+        Alert.alert('Reset Link Sent', `Check ${forgotEmail.trim()} for password reset instructions.`);
+      } else {
+        Alert.alert('Could Not Send', res.error || 'Please try again.');
+      }
+    } finally {
+      setSendingReset(false);
     }
   };
 
@@ -240,6 +255,70 @@ export default function LoginScreen() {
           </Animated.View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Standalone Reset Password Modal */}
+      <Modal
+        visible={forgotOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setForgotOpen(false)}
+      >
+        <Pressable
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(2,6,23,0.82)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 22,
+          }}
+          onPress={() => setForgotOpen(false)}
+        >
+          <Pressable
+            style={{
+              width: '100%',
+              maxWidth: 360,
+              backgroundColor: colors.surface,
+              borderRadius: 22,
+              padding: 20,
+              borderWidth: 1,
+              borderColor: colors.borderStrong,
+              gap: 12,
+            }}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ color: colors.white, fontSize: 17, fontWeight: '900' }}>
+                Reset Password
+              </Text>
+              <Pressable onPress={() => setForgotOpen(false)} hitSlop={8}>
+                <Ionicons name="close" size={21} color={colors.textMuted} />
+              </Pressable>
+            </View>
+            <Text style={{ color: colors.textMuted, fontSize: 13.5, lineHeight: 19 }}>
+              Enter your registered email address and we will send you a secure password reset link.
+            </Text>
+            <View style={styles.inputWrap}>
+              <Ionicons name="mail-outline" size={18} color={colors.textDim} />
+              <TextInput
+                style={styles.input}
+                placeholder="you@example.com"
+                placeholderTextColor={colors.textDim}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={forgotEmail}
+                onChangeText={setForgotEmail}
+              />
+            </View>
+            <GradientButton
+              title="Send Reset Link"
+              onPress={() => void submitForgot()}
+              loading={sendingReset}
+              disabled={!forgotEmail.includes('@')}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }

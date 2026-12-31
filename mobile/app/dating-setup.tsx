@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -25,6 +27,7 @@ import { useAuthStore } from '../src/store/useAuthStore';
 import { formatDobIso } from '../src/lib/age';
 import { DatePickerModal } from '../src/components/DatePickerModal';
 import { GradientButton } from '../src/components/GradientButton';
+import { promptPremiumLock } from '../src/components/PremiumLockModal';
 import { VoiceNotePlayer } from '../src/components/VoiceNotePlayer';
 import { colors, gradients } from '../src/theme/colors';
 
@@ -35,16 +38,28 @@ const VIBE_PROMPTS = [
   'Green flags I always look for',
   'Say hi & introduce your energy',
 ];
+const CURATED_PROMPTS = [
+  'A fun fact about me',
+  'My ideal first date',
+  'Two truths and a lie',
+  'The quickest way to my heart is',
+  'Together we could',
+  'My love language is',
+  'An unpopular opinion I hold',
+  'I geek out on',
+];
 
 export default function DatingSetupScreen() {
   const insets = useSafeAreaInsets();
   const { profile, setProfile } = useAuthStore();
   const [datingActive, setDatingActive] = useState(false);
   const [incognito, setIncognito] = useState(false);
-  const [promptQ1, setPromptQ1] = useState('A fun fact about me');
-  const [promptA1, setPromptA1] = useState('');
-  const [promptQ2, setPromptQ2] = useState('My ideal first date');
-  const [promptA2, setPromptA2] = useState('');
+  const [prompts, setPrompts] = useState([
+    { prompt: CURATED_PROMPTS[0], answer: '' },
+    { prompt: CURATED_PROMPTS[1], answer: '' },
+    { prompt: CURATED_PROMPTS[3], answer: '' },
+  ]);
+  const [pickingPromptSlot, setPickingPromptSlot] = useState<number | null>(null);
   const [dob, setDob] = useState<Date>(new Date(2000, 0, 1));
   const [dobPicked, setDobPicked] = useState(false);
   const [dobModalOpen, setDobModalOpen] = useState(false);
@@ -61,18 +76,21 @@ export default function DatingSetupScreen() {
   const [saving, setSaving] = useState(false);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const isPaid =
+    profile?.role === 'admin' ||
+    profile?.subscriptionTier === 'pro' ||
+    profile?.subscriptionTier === 'elite';
 
   useEffect(() => {
     if (!profile) return;
     setDatingActive(Boolean(profile.datingActive));
     setIncognito(Boolean(profile.datingIncognito));
-    if (profile.datingPrompts?.[0]) {
-      setPromptQ1(profile.datingPrompts[0].prompt || 'A fun fact about me');
-      setPromptA1(profile.datingPrompts[0].answer || '');
-    }
-    if (profile.datingPrompts?.[1]) {
-      setPromptQ2(profile.datingPrompts[1].prompt || 'My ideal first date');
-      setPromptA2(profile.datingPrompts[1].answer || '');
+    if (profile.datingPrompts && profile.datingPrompts.length > 0) {
+      setPrompts([
+        profile.datingPrompts[0] || { prompt: CURATED_PROMPTS[0], answer: '' },
+        profile.datingPrompts[1] || { prompt: CURATED_PROMPTS[1], answer: '' },
+        profile.datingPrompts[2] || { prompt: CURATED_PROMPTS[3], answer: '' },
+      ]);
     }
     if (profile.dob) {
       const parsed = new Date(profile.dob);
@@ -117,6 +135,16 @@ export default function DatingSetupScreen() {
     }
   };
 
+  const pickAudioFile = async () => {
+    const res = await DocumentPicker.getDocumentAsync({
+      type: ['audio/*'],
+      copyToCacheDirectory: true,
+    });
+    if (!res.canceled && res.assets?.[0]?.uri) {
+      setRecordedVoiceUri(res.assets[0].uri);
+    }
+  };
+
   const pickPhoto = async () => {
     if (existingPhotos.length + newPhotos.length >= 4) {
       Alert.alert('Max 4 Photos', 'You can upload up to 4 dating photos.');
@@ -139,6 +167,11 @@ export default function DatingSetupScreen() {
       Alert.alert('Location Required', 'State and City of residence are compulsory for Dating profiles.');
       return;
     }
+    const totalPhotos = existingPhotos.length + newPhotos.length + (profile.avatar ? 1 : 0);
+    if (datingActive && totalPhotos === 0) {
+      Alert.alert('Photo Required', 'Please upload at least 1 dating photo before activating your dating profile.');
+      return;
+    }
     setSaving(true);
     try {
       const uploaded = await Promise.all(
@@ -149,13 +182,13 @@ export default function DatingSetupScreen() {
         finalVoiceUrl = await uploadMediaToCloudinary(recordedVoiceUri, 'dating_voice', 'auto');
       }
       const datingPhotos = [...existingPhotos, ...uploaded];
-      const datingPrompts = [
-        ...(promptA1.trim() ? [{ prompt: promptQ1.trim(), answer: promptA1.trim() }] : []),
-        ...(promptA2.trim() ? [{ prompt: promptQ2.trim(), answer: promptA2.trim() }] : []),
-      ];
+      const datingPrompts = prompts
+        .filter((p) => p.answer.trim())
+        .map((p) => ({ prompt: p.prompt.trim(), answer: p.answer.trim() }));
+
       const updates = {
         datingActive,
-        datingIncognito: incognito,
+        datingIncognito: isPaid ? incognito : false,
         datingPrompts,
         ...(dobPicked ? { dob: formatDobIso(dob) } : {}),
         datingGoals: goal,
@@ -177,7 +210,7 @@ export default function DatingSetupScreen() {
           country: (typeof profile.location === 'object' && profile.location?.country) || 'Nigeria',
         },
       };
-      const res = await updateUserProfile(profile.uid, updates);
+      const res = await updateUserProfile(profile.uid, updates, profile);
       if (res.success) {
         setProfile({ ...profile, ...updates });
         router.back();
@@ -204,7 +237,7 @@ export default function DatingSetupScreen() {
           <View style={styles.switchRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.label}>Active in Dating</Text>
-              <Text style={styles.sub}>Show my profile in discovery</Text>
+              <Text style={styles.sub}>Show my profile in 18+ discovery</Text>
             </View>
             <Switch
               value={datingActive}
@@ -213,19 +246,35 @@ export default function DatingSetupScreen() {
             />
           </View>
           <View style={[styles.switchRow, { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Incognito Mode</Text>
-              <Text style={styles.sub}>Hide from general discovery (only seen by people you like)</Text>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={styles.label}>Double-Blind Incognito</Text>
+                <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: colors.amberSoft }}>
+                  <Text style={{ color: colors.amber, fontSize: 9.5, fontWeight: '900' }}>PRO</Text>
+                </View>
+              </View>
+              <Text style={styles.sub}>
+                Hidden from general discovery — revealed only to people you like
+              </Text>
             </View>
             <Switch
               value={incognito}
-              onValueChange={setIncognito}
+              onValueChange={(v) => {
+                if (v && !isPaid) {
+                  promptPremiumLock(
+                    'Double-Blind Incognito Mode',
+                    'Browse privately and reveal your dating profile only to people you like first with Rhockstar Pro or Elite.'
+                  );
+                  return;
+                }
+                setIncognito(v);
+              }}
               trackColor={{ true: colors.brand, false: '#334155' }}
             />
           </View>
         </View>
 
-        <Text style={styles.section}>Date of Birth</Text>
+        <Text style={styles.section}>Date of Birth (18+)</Text>
         <Pressable style={styles.card} onPress={() => setDobModalOpen(true)}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -258,13 +307,32 @@ export default function DatingSetupScreen() {
           />
         </View>
 
-        <Text style={styles.section}>Photos (Up to 4)</Text>
+        <Text style={styles.section}>Photos (Up to 4 — Tap × to Remove)</Text>
         <View style={styles.photosRow}>
-          {[...existingPhotos, ...newPhotos].map((uri, i) => (
-            <Image key={`${uri}-${i}`} source={{ uri }} style={styles.photo} contentFit="cover" />
+          {existingPhotos.map((uri, i) => (
+            <View key={`ex-${uri}-${i}`} style={{ position: 'relative' }}>
+              <Image source={{ uri }} style={styles.photo} contentFit="cover" />
+              <Pressable
+                style={styles.delPhotoBtn}
+                onPress={() => setExistingPhotos((p) => p.filter((_, idx) => idx !== i))}
+              >
+                <Ionicons name="close" size={13} color={colors.white} />
+              </Pressable>
+            </View>
+          ))}
+          {newPhotos.map((uri, i) => (
+            <View key={`nw-${uri}-${i}`} style={{ position: 'relative' }}>
+              <Image source={{ uri }} style={styles.photo} contentFit="cover" />
+              <Pressable
+                style={styles.delPhotoBtn}
+                onPress={() => setNewPhotos((p) => p.filter((_, idx) => idx !== i))}
+              >
+                <Ionicons name="close" size={13} color={colors.white} />
+              </Pressable>
+            </View>
           ))}
           {existingPhotos.length + newPhotos.length < 4 && (
-            <Pressable style={styles.addPhoto} onPress={pickPhoto}>
+            <Pressable style={styles.addPhoto} onPress={() => void pickPhoto()}>
               <Ionicons name="add" size={26} color={colors.rose} />
             </Pressable>
           )}
@@ -293,24 +361,30 @@ export default function DatingSetupScreen() {
           multiline
         />
 
-        <Text style={styles.section}>Dating Prompts (Q&A)</Text>
-        <View style={styles.card}>
-          <Text style={styles.fieldLabel}>{promptQ1}</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Share something memorable..."
-            placeholderTextColor={colors.textDim}
-            value={promptA1}
-            onChangeText={setPromptA1}
-          />
-          <Text style={[styles.fieldLabel, { marginTop: 10 }]}>{promptQ2}</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Coffee walk, rooftop dinner, cinema..."
-            placeholderTextColor={colors.textDim}
-            value={promptA2}
-            onChangeText={setPromptA2}
-          />
+        <Text style={styles.section}>3 Dating Prompts (Tap Prompt to Change)</Text>
+        <View style={[styles.card, { gap: 12 }]}>
+          {prompts.map((item, idx) => (
+            <View key={idx} style={{ gap: 5 }}>
+              <Pressable
+                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+                onPress={() => setPickingPromptSlot(idx)}
+              >
+                <Text style={[styles.fieldLabel, { color: colors.rose }]}>{item.prompt}</Text>
+                <Ionicons name="swap-horizontal-outline" size={15} color={colors.rose} />
+              </Pressable>
+              <TextInput
+                style={styles.input}
+                placeholder="Write your answer..."
+                placeholderTextColor={colors.textDim}
+                value={item.answer}
+                onChangeText={(v) =>
+                  setPrompts((prev) =>
+                    prev.map((x, i) => (i === idx ? { ...x, answer: v } : x))
+                  )
+                }
+              />
+            </View>
+          ))}
         </View>
 
         <Text style={styles.section}>15s Voice Vibe Check</Text>
@@ -333,42 +407,110 @@ export default function DatingSetupScreen() {
               <VoiceNotePlayer url={recordedVoiceUri || existingVoiceUrl!} prompt={vibePrompt} />
             </View>
           )}
-          <Pressable
-            style={[
-              styles.goalPill,
-              {
-                backgroundColor: isRecording ? colors.rose : colors.brandSoft,
-                borderColor: isRecording ? colors.rose : colors.borderBrand,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                paddingVertical: 11,
-              },
-            ]}
-            onPress={() => void toggleRecording()}
-          >
-            <Ionicons name={isRecording ? 'stop' : 'mic'} size={16} color={colors.white} />
-            <Text style={{ color: colors.white, fontSize: 13, fontWeight: '800' }}>
-              {isRecording ? 'Stop Recording' : 'Record Voice Vibe Check'}
-            </Text>
-          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable
+              style={[
+                styles.goalPill,
+                {
+                  flex: 1,
+                  backgroundColor: isRecording ? colors.rose : colors.brandSoft,
+                  borderColor: isRecording ? colors.rose : colors.borderBrand,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  paddingVertical: 11,
+                },
+              ]}
+              onPress={() => void toggleRecording()}
+            >
+              <Ionicons name={isRecording ? 'stop-circle' : 'mic'} size={17} color={colors.white} />
+              <Text style={{ color: colors.white, fontWeight: '800', fontSize: 12.5 }}>
+                {isRecording ? 'Stop Recording' : 'Record 15s Mic'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={[
+                styles.goalPill,
+                {
+                  flex: 1,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  paddingVertical: 11,
+                },
+              ]}
+              onPress={() => void pickAudioFile()}
+            >
+              <Ionicons name="musical-notes-outline" size={17} color={colors.cyan} />
+              <Text style={{ color: colors.cyan, fontWeight: '800', fontSize: 12.5 }}>
+                Upload Audio
+              </Text>
+            </Pressable>
+          </View>
         </View>
 
         <GradientButton
           title="Save Dating Profile"
-          onPress={handleSave}
+          onPress={() => void handleSave()}
           loading={saving}
           colors={gradients.dating}
-          style={{ marginTop: 18 }}
+          style={{ marginTop: 14 }}
         />
       </ScrollView>
+
+      {/* Curated Prompt Picker Modal */}
+      <Modal
+        visible={pickingPromptSlot !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPickingPromptSlot(null)}
+      >
+        <Pressable
+          style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.82)', justifyContent: 'flex-end' }}
+          onPress={() => setPickingPromptSlot(null)}
+        >
+          <Pressable
+            style={{
+              backgroundColor: colors.surface,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 18,
+              paddingBottom: insets.bottom + 20,
+              gap: 8,
+            }}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={{ color: colors.white, fontSize: 16.5, fontWeight: '900', marginBottom: 4 }}>
+              Choose a Dating Prompt
+            </Text>
+            {CURATED_PROMPTS.map((cp) => (
+              <Pressable
+                key={cp}
+                style={{ paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.border }}
+                onPress={() => {
+                  if (pickingPromptSlot !== null) {
+                    setPrompts((prev) =>
+                      prev.map((x, i) => (i === pickingPromptSlot ? { ...x, prompt: cp } : x))
+                    );
+                  }
+                  setPickingPromptSlot(null);
+                }}
+              >
+                <Text style={{ color: colors.white, fontSize: 14.5, fontWeight: '700' }}>{cp}</Text>
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <DatePickerModal
         visible={dobModalOpen}
         value={dob}
         maxYear={new Date().getFullYear() - 18}
-        title="Date of Birth"
+        title="Date of Birth (18+)"
         onSelect={(d) => {
           setDob(d);
           setDobPicked(true);
@@ -392,27 +534,26 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   title: { color: colors.white, fontSize: 17, fontWeight: '800' },
-  scroll: { padding: 14, gap: 10 },
+  scroll: { padding: 16, gap: 10 },
+  section: {
+    color: colors.textMuted,
+    fontSize: 11.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    marginTop: 6,
+    marginLeft: 4,
+  },
   card: {
     backgroundColor: colors.card,
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 18,
+    padding: 15,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  label: { color: colors.white, fontSize: 15, fontWeight: '700' },
-  sub: { color: colors.textMuted, fontSize: 12.5, marginTop: 2 },
-  section: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginTop: 10,
-    marginLeft: 4,
-  },
-  fieldLabel: { color: colors.textSecondary, fontSize: 12.5, fontWeight: '700', marginBottom: 6 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  label: { color: colors.white, fontSize: 15, fontWeight: '800' },
+  sub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  fieldLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '700', marginBottom: 6 },
   input: {
     backgroundColor: colors.input,
     borderRadius: 12,
@@ -422,16 +563,26 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontSize: 14.5,
   },
-  photosRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  photo: { width: 78, height: 96, borderRadius: 12 },
+  photosRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  photo: { width: 78, height: 98, borderRadius: 14 },
+  delPhotoBtn: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(2,6,23,0.82)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   addPhoto: {
     width: 78,
-    height: 96,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: colors.rose,
+    height: 98,
+    borderRadius: 14,
     backgroundColor: colors.roseSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(244,63,94,0.4)',
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,5 +1,6 @@
-import { Platform } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import * as Device from 'expo-device';
+import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { arrayUnion, doc, updateDoc } from 'firebase/firestore';
@@ -101,6 +102,29 @@ export async function registerForPushNotificationsAsync(userId: string): Promise
   }
 }
 
+export async function previewToneChime(tone: ToneOption) {
+  // Distinct native haptic/vibration cadence + immediate local notification chime preview
+  if (tone === 'crystal') {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  } else if (tone === 'bell') {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    setTimeout(() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light), 140);
+  } else if (tone === 'pulse') {
+    Vibration.vibrate([0, 90, 70, 90]);
+  } else {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  }
+
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'Rhockstar Chime Preview',
+      body: `Active tone: ${tone.toUpperCase()}`,
+      sound: true,
+    },
+    trigger: null,
+  }).catch(() => {});
+}
+
 export function resolveNotificationRoute(data: Record<string, unknown> | undefined | null): string {
   if (!data) return '/notifications';
   const raw = String(data.url || data.link || '').trim();
@@ -120,8 +144,26 @@ export function resolveNotificationRoute(data: Record<string, unknown> | undefin
     const match = normalized.match(/uid=([^&#]+)/);
     if (match?.[1]) return `/user/${decodeURIComponent(match[1])}`;
   }
+  if (normalized.includes('/user/')) {
+    const match = normalized.match(/\/user\/([^/?#]+)/);
+    if (match?.[1]) return `/user/${decodeURIComponent(match[1])}`;
+  }
+  if (normalized.includes('/company/')) {
+    const match = normalized.match(/\/company\/([^/?#]+)/);
+    if (match?.[1]) return `/company/${decodeURIComponent(match[1])}`;
+  }
+  if (normalized.includes('/network')) {
+    const qIdx = normalized.indexOf('?');
+    return qIdx >= 0 ? `/network${normalized.slice(qIdx)}` : '/network';
+  }
+  if (normalized.includes('/premium')) return '/premium';
+  if (normalized.includes('/referrals')) return '/referrals';
+  if (normalized.includes('/insights')) return '/insights';
   if (normalized.includes('/dating')) return '/(tabs)/dating';
-  if (normalized.includes('/jobs')) return '/(tabs)/jobs';
+  if (normalized.includes('/jobs')) {
+    const qIdx = normalized.indexOf('?');
+    return qIdx >= 0 ? `/(tabs)/jobs${normalized.slice(qIdx)}` : '/(tabs)/jobs';
+  }
   if (normalized.includes('/feed')) return '/(tabs)/feed';
   return '/notifications';
 }

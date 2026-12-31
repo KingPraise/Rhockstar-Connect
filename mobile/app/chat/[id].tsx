@@ -27,6 +27,8 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import * as Haptics from 'expo-haptics';
 import { db } from '../../src/lib/firebase';
 import {
+  blockUser,
+  deleteChatForUser,
   deleteChatMessageForEveryone,
   deleteChatMessageForMe,
   editChatMessage,
@@ -38,6 +40,7 @@ import {
   setChatTypingStatus,
   subscribeToChatMessages,
   subscribeToUserChats,
+  toggleArchiveChat,
   toggleMessageReaction,
   type ChatMessage,
   type ChatThread,
@@ -46,9 +49,35 @@ import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { Avatar } from '../../src/components/Avatar';
 import { VoiceNotePlayer } from '../../src/components/VoiceNotePlayer';
 import { ImageViewerModal } from '../../src/components/ImageViewerModal';
+import { PhotoEditorModal } from '../../src/components/PhotoEditorModal';
+import { ReportModal } from '../../src/components/ReportModal';
 import { colors } from '../../src/theme/colors';
 import { isUserActuallyOnline, isVerifiedUser } from '../../src/lib/age';
 import { saveMediaToGallery } from '../../src/lib/download';
+
+function getMessageDate(ts: unknown): Date | null {
+  if (!ts) return null;
+  if (typeof (ts as { toDate?: () => Date }).toDate === 'function') {
+    return (ts as { toDate: () => Date }).toDate();
+  }
+  const d = new Date(ts as string | number);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatDateHeading(d: Date): string {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((today - target) / 86_400_000);
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatShortTime(d: Date | null): string {
+  if (!d) return '';
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
 
 export default function ChatDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -67,6 +96,11 @@ export default function ChatDetailScreen() {
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
   const [myChats, setMyChats] = useState<ChatThread[]>([]);
   const [usersMap, setUsersMap] = useState<Record<string, UserProfile>>({});
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [pendingPhotoUri, setPendingPhotoUri] = useState<string | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const REACTIONS = ['❤️', '👍', '😂', '🔥', '😮', '🙏'];
@@ -116,24 +150,46 @@ export default function ChatDetailScreen() {
   }, [id, profile?.uid]);
 
   useEffect(() => {
-    if (!forwardMsg || !profile?.uid) return;
-    const unsub = subscribeToUserChats(profile.uid, setMyChats);
     void fetchAllUsers().then((list) => {
+      setAllUsers(list);
       const m: Record<string, UserProfile> = {};
       list.forEach((u) => { m[u.uid] = u; });
       setUsersMap(m);
     });
+  }, []);
+
+  useEffect(() => {
+    if (!forwardMsg || !profile?.uid) return;
+    const unsub = subscribeToUserChats(profile.uid, setMyChats);
     return () => unsub();
   }, [forwardMsg, profile?.uid]);
 
   const handleTextInputChange = (val: string) => {
     setText(val);
+    const match = val.match(/@([a-zA-Z0-9._-]{0,24})$/);
+    setMentionQuery(match ? match[1].toLowerCase() : null);
     if (!id || !profile?.uid) return;
     void setChatTypingStatus(id, profile.uid, val.trim().length > 0);
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     typingTimeoutRef.current = setTimeout(() => {
       if (id && profile?.uid) void setChatTypingStatus(id, profile.uid, false);
     }, 3000);
+  };
+
+  const mentionMatches =
+    mentionQuery !== null
+      ? allUsers
+          .filter(
+            (u) =>
+              u.uid !== profile?.uid &&
+              `${u.username || ''} ${u.fullName || ''}`.toLowerCase().includes(mentionQuery)
+          )
+          .slice(0, 5)
+      : [];
+
+  const insertMention = (username: string) => {
+    setText((prev) => prev.replace(/@[a-zA-Z0-9._-]{0,24}$/, `@${username} `));
+    setMentionQuery(null);
   };
 
   const visibleMessages = messages.filter(
@@ -242,7 +298,7 @@ export default function ChatDetailScreen() {
       ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.78 })
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.78 });
     if (!res.canceled && res.assets[0]?.uri) {
-      await handleSend({ imageUri: res.assets[0].uri });
+      setPendingPhotoUri(res.assets[0].uri);
     }
   };
 
@@ -336,6 +392,9 @@ export default function ChatDetailScreen() {
             </Text>
           </View>
         </Pressable>
+        <Pressable onPress={() => setMenuOpen(true)} style={styles.backBtn}>
+          <Ionicons name="ellipsis-vertical" size={20} color={colors.white} />
+        </Pressable>
       </View>
 
       <KeyboardAvoidingView
@@ -347,9 +406,23 @@ export default function ChatDetailScreen() {
           data={visibleMessages}
           keyExtractor={(m) => m.id}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             const mine = item.senderId === profile?.uid;
+            const curDate = getMessageDate(item.createdAt);
+            const prevDate = index > 0 ? getMessageDate(visibleMessages[index - 1].createdAt) : null;
+            const showDateHeader =
+              Boolean(curDate) &&
+              (!prevDate ||
+                curDate!.getFullYear() !== prevDate.getFullYear() ||
+                curDate!.getMonth() !== prevDate.getMonth() ||
+                curDate!.getDate() !== prevDate.getDate());
             return (
+              <View>
+                {showDateHeader && curDate && (
+                  <View style={styles.datePillWrap}>
+                    <Text style={styles.datePillTxt}>{formatDateHeading(curDate)}</Text>
+                  </View>
+                )}
               <Pressable
                 onPress={() => handleMessageOptions(item)}
                 onLongPress={() => handleMessageOptions(item)}
@@ -392,11 +465,33 @@ export default function ChatDetailScreen() {
 
                 {Boolean(item.text) && (
                   <Text style={[styles.msgText, item.isDeleted && styles.deletedText]}>
-                    {item.text}
+                    {item.isDeleted
+                      ? item.text
+                      : item.text!.split(/(@[a-zA-Z0-9._-]+)/g).map((part, i) =>
+                          part.startsWith('@') && part.length > 1 ? (
+                            <Text
+                              key={i}
+                              style={{ color: mine ? '#e0f2fe' : colors.cyan, fontWeight: '800', textDecorationLine: 'underline' }}
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/user/[uid]',
+                                  params: { uid: 'lookup', username: part.slice(1) },
+                                })
+                              }
+                            >
+                              {part}
+                            </Text>
+                          ) : (
+                            <Text key={i}>{part}</Text>
+                          )
+                        )}
                   </Text>
                 )}
 
                 <View style={styles.metaRow}>
+                  {Boolean(curDate) && (
+                    <Text style={styles.timeLbl}>{formatShortTime(curDate)}</Text>
+                  )}
                   {item.isEdited && !item.isDeleted && (
                     <Text style={styles.editedLbl}>edited</Text>
                   )}
@@ -425,9 +520,22 @@ export default function ChatDetailScreen() {
                   </View>
                 )}
               </Pressable>
+              </View>
             );
           }}
         />
+
+        {mentionMatches.length > 0 && (
+          <View style={styles.mentionBox}>
+            {mentionMatches.map((u) => (
+              <Pressable key={u.uid} style={styles.mentionRow} onPress={() => insertMention(u.username || u.fullName)}>
+                <Avatar uri={u.avatar} name={u.fullName} size={26} />
+                <Text style={{ color: colors.white, fontSize: 13, fontWeight: '700' }}>{u.fullName}</Text>
+                <Text style={{ color: colors.textMuted, fontSize: 12 }}>@{u.username}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
 
         {/* Reply / Edit Banner */}
         {(replyTo || editingMsg) && (
@@ -721,6 +829,122 @@ export default function ChatDetailScreen() {
           </View>
         </Pressable>
       </Modal>
+
+      {/* Header Safety Menu Bottom Sheet */}
+      <Modal visible={menuOpen} transparent animationType="slide" onRequestClose={() => setMenuOpen(false)}>
+        <Pressable style={styles.attachBackdrop} onPress={() => setMenuOpen(false)}>
+          <View style={[styles.attachSheet, { paddingBottom: insets.bottom + 18, gap: 6 }]}>
+            <Text style={styles.attachTitle}>{partner?.fullName || 'Conversation Options'}</Text>
+            {partner && (
+              <Pressable
+                style={styles.optRow}
+                onPress={() => {
+                  setMenuOpen(false);
+                  router.push(`/user/${partner.uid}`);
+                }}
+              >
+                <Ionicons name="person-outline" size={19} color={colors.cyan} />
+                <Text style={styles.optTxt}>View Profile</Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={styles.optRow}
+              onPress={async () => {
+                setMenuOpen(false);
+                if (id && profile?.uid) {
+                  await toggleArchiveChat(id, profile.uid, true);
+                  Alert.alert('Archived', 'Conversation moved to Archived.');
+                  router.back();
+                }
+              }}
+            >
+              <Ionicons name="archive-outline" size={19} color={colors.brandBright} />
+              <Text style={styles.optTxt}>Archive Chat</Text>
+            </Pressable>
+            {partner && (
+              <>
+                <Pressable
+                  style={styles.optRow}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    setReportOpen(true);
+                  }}
+                >
+                  <Ionicons name="flag-outline" size={19} color={colors.amber} />
+                  <Text style={[styles.optTxt, { color: colors.amber }]}>Report User</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.optRow}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    Alert.alert('Block User?', `Block ${partner.fullName}? You will no longer receive messages from them.`, [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Block',
+                        style: 'destructive',
+                        onPress: async () => {
+                          if (!profile) return;
+                          await blockUser(profile.uid, partner.uid);
+                          router.back();
+                        },
+                      },
+                    ]);
+                  }}
+                >
+                  <Ionicons name="ban-outline" size={19} color={colors.rose} />
+                  <Text style={[styles.optTxt, { color: colors.rose }]}>Block User</Text>
+                </Pressable>
+              </>
+            )}
+            <Pressable
+              style={styles.optRow}
+              onPress={() => {
+                setMenuOpen(false);
+                Alert.alert('Delete Chat?', 'Hide this conversation from your inbox?', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                      if (id && profile?.uid) {
+                        await deleteChatForUser(id, profile.uid);
+                        router.back();
+                      }
+                    },
+                  },
+                ]);
+              }}
+            >
+              <Ionicons name="trash-outline" size={19} color={colors.rose} />
+              <Text style={[styles.optTxt, { color: colors.rose }]}>Delete Chat</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+
+      {partner && profile && (
+        <ReportModal
+          visible={reportOpen}
+          targetType="user"
+          targetId={partner.uid}
+          targetUserId={partner.uid}
+          reporterId={profile.uid}
+          targetLabel={partner.fullName}
+          onClose={() => setReportOpen(false)}
+        />
+      )}
+
+      {pendingPhotoUri && (
+        <PhotoEditorModal
+          visible={Boolean(pendingPhotoUri)}
+          uri={pendingPhotoUri}
+          onClose={() => setPendingPhotoUri(null)}
+          onSave={(editedUri: string) => {
+            setPendingPhotoUri(null);
+            void handleSend({ imageUri: editedUri });
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -786,6 +1010,33 @@ const styles = StyleSheet.create({
   deletedText: { fontStyle: 'italic', color: 'rgba(255,255,255,0.6)' },
   metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5 },
   editedLbl: { color: 'rgba(255,255,255,0.6)', fontSize: 10, fontStyle: 'italic' },
+  timeLbl: { color: 'rgba(255,255,255,0.58)', fontSize: 10 },
+  datePillWrap: { alignItems: 'center', marginVertical: 8 },
+  datePillTxt: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    backgroundColor: colors.card,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  mentionBox: {
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    gap: 4,
+  },
+  mentionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
   contextBanner: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -25,6 +25,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { GradientButton } from '../src/components/GradientButton';
+import { fetchPublicStats, type PublicPlatformStats } from '../src/lib/api';
+import { useAuthStore } from '../src/store/useAuthStore';
 import { colors, gradients } from '../src/theme/colors';
 
 const { width: W } = Dimensions.get('window');
@@ -70,10 +72,18 @@ const SLIDES: SlideItem[] = [
 
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
+  const { setGuest } = useAuthStore();
   const [activeIndex, setActiveIndex] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [stats, setStats] = useState<PublicPlatformStats | null>(null);
   const listRef = useRef<FlatList<SlideItem>>(null);
   const activeRef = useRef(0);
+
+  useEffect(() => {
+    void fetchPublicStats().then((s) => {
+      if (s) setStats(s);
+    });
+  }, []);
 
   const orb1Y = useSharedValue(0);
   const orb2X = useSharedValue(0);
@@ -159,6 +169,26 @@ export default function WelcomeScreen() {
           Rhockstar <Text style={{ color: colors.brandBright }}>Connect</Text>
         </Text>
       </Animated.View>
+
+      {stats && (stats.totalMembers || stats.totalCommunities || stats.totalJobs) ? (
+        <View style={styles.statsBar}>
+          {stats.totalMembers ? (
+            <Text style={styles.statTxt}>
+              <Text style={styles.statNum}>{stats.totalMembers.toLocaleString()}</Text> Members
+            </Text>
+          ) : null}
+          {stats.totalCommunities ? (
+            <Text style={styles.statTxt}>
+              • <Text style={styles.statNum}>{stats.totalCommunities}</Text> Communities
+            </Text>
+          ) : null}
+          {stats.totalJobs ? (
+            <Text style={styles.statTxt}>
+              • <Text style={styles.statNum}>{stats.totalJobs}</Text> Live Jobs
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* Auto-Scrolling Feature Carousel with Rich Artwork */}
       <FlatList
@@ -252,6 +282,19 @@ export default function WelcomeScreen() {
           <Ionicons name="log-in-outline" size={17} color={colors.textSecondary} />
           <Text style={styles.loginBtnText}>I already have an account — Sign In</Text>
         </Pressable>
+
+        <Pressable
+          style={{ alignItems: 'center', paddingVertical: 4 }}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setGuest(true);
+            router.replace('/(tabs)/feed');
+          }}
+        >
+          <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '700' }}>
+            Explore Feed & Jobs as Guest →
+          </Text>
+        </Pressable>
       </Animated.View>
     </View>
   );
@@ -300,6 +343,22 @@ const styles = StyleSheet.create({
     color: colors.white,
     letterSpacing: -0.4,
   },
+  statsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    alignSelf: 'center',
+    marginTop: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  statTxt: { color: colors.textMuted, fontSize: 11.5, fontWeight: '600' },
+  statNum: { color: colors.brandBright, fontWeight: '800' },
   slide: {
     flex: 1,
     alignItems: 'center',

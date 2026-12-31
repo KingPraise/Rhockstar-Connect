@@ -10,7 +10,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { submitSafetyReport } from '../lib/services';
+import { blockUser, submitSafetyReport } from '../lib/services';
+import { useAuthStore } from '../store/useAuthStore';
 import { colors } from '../theme/colors';
 import { GradientButton } from './GradientButton';
 
@@ -30,6 +31,7 @@ interface ReportModalProps {
   targetType: 'post' | 'user' | 'message' | 'dating_profile';
   reporterId: string;
   targetLabel?: string;
+  targetUserId?: string;
 }
 
 export function ReportModal({
@@ -39,16 +41,29 @@ export function ReportModal({
   targetType,
   reporterId,
   targetLabel,
+  targetUserId,
 }: ReportModalProps) {
+  const { profile, setProfile } = useAuthStore();
   const [reason, setReason] = useState('harassment');
   const [details, setDetails] = useState('');
+  const [alsoBlock, setAlsoBlock] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const effectiveBlockUid = targetUserId || (targetType === 'user' || targetType === 'dating_profile' ? targetId : undefined);
 
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
       await submitSafetyReport({ targetId, targetType, reporterId, reason, details });
+      if (alsoBlock && effectiveBlockUid && effectiveBlockUid !== reporterId) {
+        await blockUser(reporterId, effectiveBlockUid).catch(() => {});
+        if (profile) {
+          const next = Array.from(new Set([...(profile.blockedUsers || []), effectiveBlockUid]));
+          setProfile({ ...profile, blockedUsers: next });
+        }
+      }
       setDetails('');
+      setAlsoBlock(false);
       onClose();
       Alert.alert('Report Received', 'Thank you. Our moderation team will review this promptly.');
     } catch {
@@ -102,6 +117,32 @@ export function ReportModal({
               multiline
               numberOfLines={3}
             />
+
+            {effectiveBlockUid && effectiveBlockUid !== reporterId ? (
+              <Pressable
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  marginTop: 12,
+                  padding: 11,
+                  borderRadius: 12,
+                  backgroundColor: colors.card,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                }}
+                onPress={() => setAlsoBlock(!alsoBlock)}
+              >
+                <Ionicons
+                  name={alsoBlock ? 'checkbox' : 'square-outline'}
+                  size={20}
+                  color={alsoBlock ? colors.rose : colors.textDim}
+                />
+                <Text style={{ flex: 1, color: colors.textSecondary, fontSize: 13.5, fontWeight: '700' }}>
+                  Also block this user so I no longer see their posts or messages
+                </Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
 
           <GradientButton

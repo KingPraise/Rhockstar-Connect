@@ -2,11 +2,10 @@ import { Redirect } from 'expo-router';
 import { useAuthStore } from '../src/store/useAuthStore';
 
 export default function IndexGate() {
-  const { user, profile, isLoading } = useAuthStore();
+  const { user, profile, isGuest, isLoading } = useAuthStore();
 
-  // Signed-in users go straight into the native feed.
-  // Signed-out users land on the Welcome screen (never auto-bounced to Login!).
-  if (user || profile) {
+  // Signed-in users or Guest explorers go straight into the native feed.
+  if (user || profile || isGuest) {
     return <Redirect href="/(tabs)/feed" />;
   }
 

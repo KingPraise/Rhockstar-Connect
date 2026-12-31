@@ -32,17 +32,22 @@ import { useGamificationStore } from '../../src/lib/gamification';
 import { getProfileTheme } from '../../src/lib/profileProgress';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { Avatar } from '../../src/components/Avatar';
+import { promptGuestAuth } from '../../src/components/AuthRequiredModal';
+import { ImageViewerModal } from '../../src/components/ImageViewerModal';
 import { PostCard } from '../../src/components/PostCard';
 import { ProfileCompletionBanner } from '../../src/components/ProfileCompletionBanner';
 import { SubscriptionBanner } from '../../src/components/SubscriptionBanner';
 import { colors } from '../../src/theme/colors';
+
+type OwnTab = 'posts' | 'about' | 'experience' | 'skills' | 'dating' | 'saved';
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { profile, unreadNotifications } = useAuthStore();
   const [posts, setPosts] = useState<Post[]>([]);
   const [savedPosts, setSavedPosts] = useState<Post[]>([]);
-  const [feedTab, setFeedTab] = useState<'posts' | 'about' | 'skills' | 'saved'>('posts');
+  const [feedTab, setFeedTab] = useState<OwnTab>('posts');
+  const [lightboxImgs, setLightboxImgs] = useState<string[] | null>(null);
   const setStardomInfoOpen = useGamificationStore((s) => s.setStardomInfoOpen);
 
   useEffect(() => {
@@ -72,7 +77,23 @@ export default function ProfileScreen() {
     ]);
   };
 
-  if (!profile) return null;
+  if (!profile) {
+    return (
+      <View style={[styles.root, { alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 }]}>
+        <Ionicons name="person-circle-outline" size={64} color={colors.brandBright} />
+        <Text style={{ color: colors.white, fontSize: 20, fontWeight: '900' }}>Guest Profile</Text>
+        <Text style={{ color: colors.textMuted, fontSize: 13.5, textAlign: 'center' }}>
+          Sign in or create a free account to build your profile, earn Stardom XP, and connect with members.
+        </Text>
+        <Pressable
+          style={{ backgroundColor: colors.brand, paddingHorizontal: 22, paddingVertical: 13, borderRadius: 14 }}
+          onPress={() => promptGuestAuth('create your profile')}
+        >
+          <Text style={{ color: colors.white, fontWeight: '800', fontSize: 14.5 }}>Sign In / Create Account</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   const loc = formatLocation(profile.location);
   const followers = getFollowersCount(profile);
@@ -175,27 +196,55 @@ export default function ProfileScreen() {
       contentContainerStyle={{ paddingBottom: insets.bottom + 88 }}
       showsVerticalScrollIndicator={false}
     >
-      <LinearGradient
-        colors={theme.colors}
-        style={[styles.cover, { paddingTop: insets.top + 10 }]}
+      <Pressable
+        onPress={() => {
+          if (profile.coverImage) setLightboxImgs([profile.coverImage]);
+        }}
       >
-        {Boolean(profile.coverImage) && (
-          <Image source={{ uri: profile.coverImage }} style={StyleSheet.absoluteFill} contentFit="cover" />
-        )}
-        <Pressable style={styles.gearBtn} onPress={() => router.push('/settings')}>
-          <Ionicons name="settings-outline" size={20} color={colors.white} />
-        </Pressable>
-      </LinearGradient>
+        <LinearGradient
+          colors={theme.colors}
+          style={[styles.cover, { paddingTop: insets.top + 10 }]}
+        >
+          {Boolean(profile.coverImage) && (
+            <Image source={{ uri: profile.coverImage }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          )}
+          <Pressable style={styles.gearBtn} onPress={() => router.push('/settings')}>
+            <Ionicons name="settings-outline" size={20} color={colors.white} />
+          </Pressable>
+        </LinearGradient>
+      </Pressable>
 
       <View style={styles.headCard}>
         <View style={styles.avatarRow}>
-          <View style={styles.avatarBorder}>
+          <Pressable
+            style={styles.avatarBorder}
+            onPress={() => {
+              if (profile.avatar) setLightboxImgs([profile.avatar]);
+            }}
+          >
             <Avatar uri={profile.avatar} name={profile.fullName} size={78} />
-          </View>
-          <Pressable style={styles.editBtn} onPress={() => router.push('/edit-profile')}>
-            <Ionicons name="pencil" size={14} color={colors.white} />
-            <Text style={styles.editBtnText}>Edit</Text>
           </Pressable>
+          <View style={{ flexDirection: 'row', gap: 7 }}>
+            <Pressable
+              style={[
+                styles.editBtn,
+                {
+                  backgroundColor: profile.isBoosted ? 'rgba(245,158,11,0.22)' : 'rgba(56,189,248,0.14)',
+                  borderColor: profile.isBoosted ? colors.amber : 'rgba(56,189,248,0.35)',
+                },
+              ]}
+              onPress={() => router.push(profile.isBoosted ? '/insights' : ('/premium' as never))}
+            >
+              <Ionicons name="rocket-outline" size={13} color={profile.isBoosted ? colors.amber : colors.cyan} />
+              <Text style={[styles.editBtnText, { color: profile.isBoosted ? colors.amber : colors.cyan }]}>
+                {profile.isBoosted ? 'Boosted' : 'Boost'}
+              </Text>
+            </Pressable>
+            <Pressable style={styles.editBtn} onPress={() => router.push('/edit-profile')}>
+              <Ionicons name="pencil" size={14} color={colors.white} />
+              <Text style={styles.editBtnText}>Edit</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
@@ -342,18 +391,24 @@ export default function ProfileScreen() {
         </Pressable>
       </View>
 
-      <View style={styles.tabsRow}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingBottom: 10 }}
+      >
         {(
           [
             { key: 'posts', label: `Posts (${posts.length})` },
             { key: 'about', label: 'About' },
+            { key: 'experience', label: 'Experience' },
             { key: 'skills', label: 'Skills' },
-            { key: 'saved', label: `Saved` },
+            ...(profile.accountType !== 'employer' ? [{ key: 'dating' as const, label: 'Dating' }] : []),
+            { key: 'saved', label: 'Saved' },
           ] as const
         ).map((t) => (
           <Pressable
             key={t.key}
-            style={[styles.tabPill, feedTab === t.key && styles.tabPillActive]}
+            style={[styles.tabPill, { flex: 0, paddingHorizontal: 14 }, feedTab === t.key && styles.tabPillActive]}
             onPress={() => setFeedTab(t.key)}
           >
             <Text style={[styles.tabText, feedTab === t.key && { color: colors.white }]}>
@@ -361,16 +416,52 @@ export default function ProfileScreen() {
             </Text>
           </Pressable>
         ))}
-      </View>
+      </ScrollView>
 
       {feedTab === 'about' ? (
         <View style={styles.aboutCard}>
           <Text style={styles.aboutH}>About</Text>
           <Text style={styles.aboutP}>{profile.bio || 'No bio added yet. Tap Edit Profile to tell your story.'}</Text>
+          {Boolean(profile.relationship) && (
+            <>
+              <Text style={styles.aboutH}>Relationship Status</Text>
+              <Text style={styles.aboutP}>{profile.relationship}</Text>
+            </>
+          )}
+          {profile.accountType === 'employer' &&
+            (profile.industry || profile.companySize || profile.foundedYear) && (
+              <>
+                <Text style={styles.aboutH}>Company Information</Text>
+                <Text style={styles.aboutP}>
+                  {[
+                    profile.industry && `Industry: ${profile.industry}`,
+                    profile.companySize && `Team Size: ${profile.companySize}`,
+                    profile.foundedYear && `Founded: ${profile.foundedYear}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </Text>
+              </>
+            )}
           {Boolean(profile.education) && (
             <>
               <Text style={styles.aboutH}>Education</Text>
               <Text style={styles.aboutP}>{profile.education}</Text>
+            </>
+          )}
+          {profile.portfolio && profile.portfolio.length > 0 && (
+            <>
+              <Text style={styles.aboutH}>Portfolio</Text>
+              {profile.portfolio.map((link, idx) => (
+                <Pressable
+                  key={idx}
+                  onPress={() => void Linking.openURL(link.startsWith('http') ? link : `https://${link}`)}
+                >
+                  <Text style={{ color: colors.brandBright, fontSize: 13, fontWeight: '700' }}>
+                    🌐 {link}
+                  </Text>
+                </Pressable>
+              ))}
             </>
           )}
           {Boolean(profile.website) && (
@@ -394,6 +485,45 @@ export default function ProfileScreen() {
                   </Pressable>
                 ))}
             </View>
+          )}
+        </View>
+      ) : feedTab === 'experience' ? (
+        <View style={styles.aboutCard}>
+          <Text style={styles.aboutH}>Work Experience</Text>
+          {profile.experience && profile.experience.length > 0 ? (
+            profile.experience.map((exp, idx) => (
+              <View key={exp.id || idx} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                <Text style={{ color: colors.white, fontSize: 14, fontWeight: '800' }}>{exp.role}</Text>
+                <Text style={{ color: colors.brandBright, fontSize: 12.5, fontWeight: '700' }}>
+                  {exp.company} • {exp.period}
+                </Text>
+                {Boolean(exp.description) && <Text style={styles.aboutP}>{exp.description}</Text>}
+              </View>
+            ))
+          ) : (
+            <Text style={styles.aboutP}>Add your work history in Edit Profile → Pro Mode.</Text>
+          )}
+        </View>
+      ) : feedTab === 'dating' ? (
+        <View style={styles.aboutCard}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={styles.aboutH}>Dating Profile Preview</Text>
+            <Pressable onPress={() => router.push('/dating-setup')}>
+              <Text style={{ color: colors.rose, fontSize: 12.5, fontWeight: '800' }}>Configure →</Text>
+            </Pressable>
+          </View>
+          <Text style={styles.aboutP}>
+            Status: {profile.datingActive ? 'Active in 18+ Discovery 💖' : 'Paused / Hidden'}
+            {profile.datingGoals ? ` • Goal: ${profile.datingGoals}` : ''}
+          </Text>
+          {profile.datingPhotos && profile.datingPhotos.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {profile.datingPhotos.map((u, idx) => (
+                <Pressable key={u + idx} onPress={() => setLightboxImgs(profile.datingPhotos!)}>
+                  <Image source={{ uri: u }} style={{ width: 110, height: 140, borderRadius: 12 }} contentFit="cover" />
+                </Pressable>
+              ))}
+            </ScrollView>
           )}
         </View>
       ) : feedTab === 'skills' ? (
@@ -430,6 +560,12 @@ export default function ProfileScreen() {
           )}
         </View>
       )}
+
+      <ImageViewerModal
+        visible={Boolean(lightboxImgs)}
+        images={lightboxImgs || []}
+        onClose={() => setLightboxImgs(null)}
+      />
     </ScrollView>
   );
 }

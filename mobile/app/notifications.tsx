@@ -18,6 +18,7 @@ import {
 import { resolveNotificationRoute } from '../src/lib/notifications';
 import { timeAgo } from '../src/lib/age';
 import { useAuthStore } from '../src/store/useAuthStore';
+import { Avatar } from '../src/components/Avatar';
 import { colors } from '../src/theme/colors';
 
 function iconFor(type: string): { name: keyof typeof Ionicons.glyphMap; color: string } {
@@ -89,9 +90,32 @@ export default function NotificationsScreen() {
               style={[styles.row, !item.read && styles.unread]}
               onPress={() => handleOpen(item)}
             >
-              <View style={[styles.iconBox, { backgroundColor: `${ic.color}20` }]}>
-                <Ionicons name={ic.name} size={18} color={ic.color} />
-              </View>
+              {item.senderAvatar || item.senderName ? (
+                <View style={{ position: 'relative' }}>
+                  <Avatar uri={item.senderAvatar} name={item.senderName || 'Member'} size={42} />
+                  <View
+                    style={{
+                      position: 'absolute',
+                      right: -2,
+                      bottom: -2,
+                      width: 19,
+                      height: 19,
+                      borderRadius: 9.5,
+                      backgroundColor: colors.surface,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Ionicons name={ic.name} size={11} color={ic.color} />
+                  </View>
+                </View>
+              ) : (
+                <View style={[styles.iconBox, { backgroundColor: `${ic.color}20` }]}>
+                  <Ionicons name={ic.name} size={18} color={ic.color} />
+                </View>
+              )}
               <View style={{ flex: 1 }}>
                 <Text style={styles.itemTitle}>{item.title}</Text>
                 <Text style={styles.itemMsg} numberOfLines={2}>

@@ -27,7 +27,7 @@ export default function CompaniesScreen() {
 
   const filtered = companies.filter((c) => {
     if (!q.trim()) return true;
-    return `${c.fullName} ${c.username} ${c.headline || ''}`
+    return `${c.fullName} ${c.username} ${c.headline || ''} ${c.industry || ''}`
       .toLowerCase()
       .includes(q.trim().toLowerCase());
   });
@@ -74,9 +74,21 @@ export default function CompaniesScreen() {
               <Text style={styles.sub} numberOfLines={1}>
                 {item.headline || `@${item.username}`}
               </Text>
-              {Boolean(formatLocation(item.location)) && (
-                <Text style={styles.loc}>{formatLocation(item.location)}</Text>
-              )}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 3 }}>
+                {Boolean(item.industry) && (
+                  <Text style={{ color: colors.cyan, fontSize: 11, fontWeight: '800' }}>
+                    {item.industry}
+                  </Text>
+                )}
+                {Boolean(item.companySize) && (
+                  <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                    • {item.companySize}
+                  </Text>
+                )}
+                {Boolean(formatLocation(item.location)) && (
+                  <Text style={styles.loc}>• {formatLocation(item.location)}</Text>
+                )}
+              </View>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
           </Pressable>

@@ -7,6 +7,7 @@ import { router } from 'expo-router';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useAuthStore } from '../store/useAuthStore';
 import { useChromeStore } from '../store/useChromeStore';
+import { promptGuestAuth } from './AuthRequiredModal';
 import { colors } from '../theme/colors';
 
 interface BrandHeaderProps {
@@ -25,7 +26,7 @@ export function BrandHeader({
   collapsible = false,
 }: BrandHeaderProps) {
   const insets = useSafeAreaInsets();
-  const { unreadNotifications, unreadMessages } = useAuthStore();
+  const { profile, unreadNotifications, unreadMessages } = useAuthStore();
   const hidden = useChromeStore((s) => s.hidden);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -54,19 +55,31 @@ export function BrandHeader({
     fn();
   };
 
+  const isEmployer = profile?.accountType === 'employer' || profile?.role === 'admin';
+
   const createOptions = [
     {
       label: 'Create Regular Post',
       sub: 'Share text, photos, 5-min video, or docs',
       icon: 'create-outline' as const,
       color: colors.brandBright,
+      locked: false,
       onPress: () => router.push('/composer'),
+    },
+    {
+      label: 'Upload & Edit Photo',
+      sub: 'Pick from gallery with crop, filters & text',
+      icon: 'image-outline' as const,
+      color: '#34d399',
+      locked: false,
+      onPress: () => router.push('/composer?mode=photo' as never),
     },
     {
       label: 'Create a Poll',
       sub: 'Ask the community and vote live',
       icon: 'bar-chart-outline' as const,
       color: colors.amber,
+      locked: false,
       onPress: () => router.push('/composer?mode=poll' as never),
     },
     {
@@ -74,20 +87,23 @@ export function BrandHeader({
       sub: 'Promote your brand or service on the feed',
       icon: 'megaphone-outline' as const,
       color: colors.rose,
+      locked: false,
       onPress: () => router.push('/employer-ads'),
     },
     {
       label: 'Post a Job Vacancy',
-      sub: 'Hire talent & manage applicants in ATS',
+      sub: isEmployer ? 'Hire talent & manage applicants in ATS' : 'Employer Account (Tap to upgrade & post)',
       icon: 'briefcase-outline' as const,
       color: colors.cyan,
-      onPress: () => router.push('/employer'),
+      locked: !isEmployer,
+      onPress: () => router.push('/jobs-post' as never),
     },
     {
       label: 'Create a Community',
-      sub: 'Start a public topic channel for members',
+      sub: 'Start a public or private topic channel',
       icon: 'people-outline' as const,
       color: colors.emerald,
+      locked: false,
       onPress: () => router.push('/(tabs)/messages?createCommunity=1' as never),
     },
   ];
@@ -131,7 +147,16 @@ export function BrandHeader({
               {showCreate && (
                 <Pressable
                   style={({ pressed }) => [styles.createBtn, pressed && styles.pressed]}
-                  onPress={() => tap(() => (onPressCreate ? onPressCreate() : setCreateOpen(true)))}
+                  onPress={() =>
+                    tap(() => {
+                      if (!profile) {
+                        promptGuestAuth('create posts or communities');
+                        return;
+                      }
+                      if (onPressCreate) onPressCreate();
+                      else setCreateOpen(true);
+                    })
+                  }
                   accessibilityLabel="Create"
                 >
                   <Ionicons name="add" size={20} color={colors.white} />
@@ -195,7 +220,15 @@ export function BrandHeader({
                   <Ionicons name={opt.icon} size={20} color={opt.color} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sheetLabel}>{opt.label}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={styles.sheetLabel}>{opt.label}</Text>
+                    {opt.locked && (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: 'rgba(245,158,11,0.16)' }}>
+                        <Ionicons name="lock-closed" size={10} color={colors.amber} />
+                        <Text style={{ color: colors.amber, fontSize: 9.5, fontWeight: '800' }}>EMPLOYER</Text>
+                      </View>
+                    )}
+                  </View>
                   <Text style={styles.sheetSub}>{opt.sub}</Text>
                 </View>
                 <Ionicons name="chevron-forward" size={17} color={colors.textDim} />

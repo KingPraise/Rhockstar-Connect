@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react';
+import { type ComponentRef, useRef, useState } from 'react';
 import {
+  Dimensions,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -14,8 +15,19 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import { useAuthStore } from '../store/useAuthStore';
 import { colors } from '../theme/colors';
+
+const { width: SW, height: SH } = Dimensions.get('window');
 
 type AIPersona = 'career' | 'dating' | 'business';
 
@@ -78,6 +90,7 @@ function buildAIReply(persona: AIPersona, prompt: string): string {
 
 export function AIAssistantFab() {
   const insets = useSafeAreaInsets();
+  const aiWidgetVisible = useAuthStore((s) => s.aiWidgetVisible);
   const [open, setOpen] = useState(false);
   const [persona, setPersona] = useState<AIPersona>('career');
   const [input, setInput] = useState('');
@@ -88,7 +101,43 @@ export function AIAssistantFab() {
       content: 'Hi! I am Rhockstar AI. Pick a mode above — Career Coach, Dating Wingman, or Business — and ask me anything.',
     },
   ]);
-  const listRef = useRef<FlatList<AIMsg>>(null);
+  const listRef = useRef<ComponentRef<typeof FlatList<AIMsg>>>(null);
+
+  const offsetX = useSharedValue(0);
+  const offsetY = useSharedValue(0);
+  const savedX = useSharedValue(0);
+  const savedY = useSharedValue(0);
+
+  const openAssistant = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setOpen(true);
+  };
+
+  const pan = Gesture.Pan()
+    .onUpdate((e) => {
+      offsetX.value = Math.min(10, Math.max(-(SW - 76), savedX.value + e.translationX));
+      offsetY.value = Math.min(40, Math.max(-(SH - 240), savedY.value + e.translationY));
+    })
+    .onEnd(() => {
+      // Snap cleanly to left or right screen edge
+      const snapLeft = offsetX.value < -(SW / 2 - 44);
+      const targetX = snapLeft ? -(SW - 76) : 0;
+      offsetX.value = withSpring(targetX, { damping: 16, stiffness: 180 });
+      savedX.value = targetX;
+      savedY.value = offsetY.value;
+    });
+
+  const tap = Gesture.Tap().onEnd(() => {
+    runOnJS(openAssistant)();
+  });
+
+  const dragOrTap = Gesture.Exclusive(pan, tap);
+
+  const fabAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: offsetX.value }, { translateY: offsetY.value }],
+  }));
+
+  if (!aiWidgetVisible) return null;
 
   const activePersona = PERSONAS.find((p) => p.key === persona)!;
 
@@ -109,26 +158,24 @@ export function AIAssistantFab() {
 
   return (
     <>
-      <Pressable
-        style={({ pressed }) => [
-          styles.fab,
-          { bottom: 72 + Math.max(insets.bottom, 6) },
-          pressed && { transform: [{ scale: 0.92 }] },
-        ]}
-        onPress={() => {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-          setOpen(true);
-        }}
-      >
-        <LinearGradient
-          colors={['#a855f7', '#38bdf8']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.fabGrad}
+      <GestureDetector gesture={dragOrTap}>
+        <Animated.View
+          style={[
+            styles.fab,
+            { bottom: 72 + Math.max(insets.bottom, 6) },
+            fabAnimStyle,
+          ]}
         >
-          <Ionicons name="planet" size={23} color={colors.white} />
-        </LinearGradient>
-      </Pressable>
+          <LinearGradient
+            colors={['#a855f7', '#38bdf8']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.fabGrad}
+          >
+            <Ionicons name="planet" size={23} color={colors.white} />
+          </LinearGradient>
+        </Animated.View>
+      </GestureDetector>
 
       <Modal visible={open} animationType="slide" transparent>
         <View style={styles.backdrop}>

@@ -27,10 +27,14 @@ const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
 
 function ZoomableImage({
   uri,
-  onZoomChange,
+  externalScale,
+  onScaleReport,
+  onDismiss,
 }: {
   uri: string;
-  onZoomChange: (zoomed: boolean) => void;
+  externalScale: number;
+  onScaleReport: (pct: number, zoomed: boolean) => void;
+  onDismiss: () => void;
 }) {
   const [isZoomed, setIsZoomed] = useState(false);
   const scale = useSharedValue(1);
@@ -39,11 +43,25 @@ function ZoomableImage({
   const ty = useSharedValue(0);
   const savedTx = useSharedValue(0);
   const savedTy = useSharedValue(0);
+  const dismissY = useSharedValue(0);
 
-  const syncZoom = (zoomed: boolean) => {
-    setIsZoomed(zoomed);
-    onZoomChange(zoomed);
+  const reportZoom = (val: number) => {
+    const z = val > 1.05;
+    setIsZoomed(z);
+    onScaleReport(Math.round(val * 100), z);
   };
+
+  useEffect(() => {
+    scale.value = withTiming(externalScale, { duration: 180 });
+    savedScale.value = externalScale;
+    if (externalScale <= 1.05) {
+      tx.value = withTiming(0, { duration: 180 });
+      ty.value = withTiming(0, { duration: 180 });
+      savedTx.value = 0;
+      savedTy.value = 0;
+    }
+    reportZoom(externalScale);
+  }, [externalScale]);
 
   const reset = () => {
     'worklet';
@@ -53,7 +71,7 @@ function ZoomableImage({
     ty.value = withSpring(0, { damping: 16, stiffness: 180 });
     savedTx.value = 0;
     savedTy.value = 0;
-    runOnJS(syncZoom)(false);
+    runOnJS(reportZoom)(1);
   };
 
   const pinch = Gesture.Pinch()
@@ -66,11 +84,11 @@ function ZoomableImage({
         reset();
       } else {
         savedScale.value = scale.value;
-        runOnJS(syncZoom)(true);
+        runOnJS(reportZoom)(scale.value);
       }
     });
 
-  // Only enable single-finger Pan when zoomed in so FlatList handles normal horizontal swipes anywhere on the image
+  // Only enable single-finger 2D Pan when zoomed in so horizontal FlatList swipes work anywhere on the image at 1x
   const pan = Gesture.Pan()
     .enabled(isZoomed)
     .minPointers(1)
@@ -85,6 +103,24 @@ function ZoomableImage({
     .onEnd(() => {
       savedTx.value = tx.value;
       savedTy.value = ty.value;
+    });
+
+  // Vertical-only swipe-down-to-dismiss at 1x zoom (activeOffsetY prevents capturing horizontal FlatList swipes!)
+  const verticalDismiss = Gesture.Pan()
+    .enabled(!isZoomed)
+    .activeOffsetY([-18, 18])
+    .failOffsetX([-16, 16])
+    .onUpdate((e) => {
+      if (e.translationY > 0) {
+        dismissY.value = e.translationY;
+      }
+    })
+    .onEnd((e) => {
+      if (e.translationY > 110 || e.velocityY > 850) {
+        runOnJS(onDismiss)();
+      } else {
+        dismissY.value = withSpring(0);
+      }
     });
 
   const doubleTap = Gesture.Tap()
@@ -102,18 +138,23 @@ function ZoomableImage({
         ty.value = withTiming(offsetY, { duration: 220 });
         savedTx.value = offsetX;
         savedTy.value = offsetY;
-        runOnJS(syncZoom)(true);
+        runOnJS(reportZoom)(target);
       }
     });
 
-  const composed = Gesture.Simultaneous(doubleTap, Gesture.Simultaneous(pinch, pan));
+  const composed = Gesture.Simultaneous(
+    doubleTap,
+    verticalDismiss,
+    Gesture.Simultaneous(pinch, pan)
+  );
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: tx.value },
-      { translateY: ty.value },
+      { translateY: ty.value + dismissY.value },
       { scale: scale.value },
     ],
+    opacity: Math.max(0.45, 1 - dismissY.value / 420),
   }));
 
   return (
@@ -122,7 +163,7 @@ function ZoomableImage({
         <Animated.View style={[styles.zoomWrap, animStyle]}>
           <Image
             source={{ uri }}
-            style={{ width: SCREEN_W, height: SCREEN_H * 0.78 }}
+            style={{ width: SCREEN_W, height: SCREEN_H * 0.76 }}
             contentFit="contain"
             cachePolicy="memory-disk"
           />
@@ -149,10 +190,14 @@ export function ImageViewerModal({
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [saving, setSaving] = useState(false);
   const [isAnyZoomed, setIsAnyZoomed] = useState(false);
+  const [zoomPct, setZoomPct] = useState(100);
+  const [btnScale, setBtnScale] = useState(1);
 
   useEffect(() => {
     setCurrentIndex(initialIndex);
     setIsAnyZoomed(false);
+    setZoomPct(100);
+    setBtnScale(1);
   }, [initialIndex, visible]);
 
   const handleSave = async () => {
@@ -161,6 +206,13 @@ export function ImageViewerModal({
     setSaving(true);
     await saveMediaToGallery(uri, 'image');
     setSaving(false);
+  };
+
+  const stepZoom = (delta: number) => {
+    setBtnScale((prev) => {
+      const next = Math.min(4, Math.max(1, Number((prev + delta).toFixed(2))));
+      return next;
+    });
   };
 
   if (!visible || images.length === 0) return null;
@@ -175,11 +227,27 @@ export function ImageViewerModal({
     >
       <GestureHandlerRootView style={styles.root}>
         <View style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
-          <Text style={styles.counter}>
-            {images.length > 1 ? `${currentIndex + 1} / ${images.length}` : 'Pinch or double-tap to zoom'}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={styles.counter}>
+              {images.length > 1 ? `${currentIndex + 1} / ${images.length}` : 'Photo'}
+            </Text>
+            <View style={styles.zoomBadge}>
+              <Text style={styles.zoomBadgeTxt}>{zoomPct}%</Text>
+            </View>
+          </View>
 
           <View style={styles.controls}>
+            <Pressable style={styles.ctrlBtnSm} onPress={() => stepZoom(-0.5)}>
+              <Ionicons name="remove" size={18} color={colors.white} />
+            </Pressable>
+            <Pressable style={styles.ctrlBtnSm} onPress={() => stepZoom(0.5)}>
+              <Ionicons name="add" size={18} color={colors.white} />
+            </Pressable>
+            {zoomPct > 105 && (
+              <Pressable style={styles.ctrlBtnSm} onPress={() => setBtnScale(1)}>
+                <Ionicons name="refresh" size={16} color={colors.amber} />
+              </Pressable>
+            )}
             <Pressable style={styles.ctrlBtn} onPress={() => void handleSave()} disabled={saving}>
               {saving ? (
                 <ActivityIndicator size="small" color={colors.emerald} />
@@ -210,8 +278,20 @@ export function ImageViewerModal({
             const idx = Math.round(e.nativeEvent.contentOffset.x / SCREEN_W);
             setCurrentIndex(idx);
             setIsAnyZoomed(false);
+            setZoomPct(100);
+            setBtnScale(1);
           }}
-          renderItem={({ item }) => <ZoomableImage uri={item} onZoomChange={setIsAnyZoomed} />}
+          renderItem={({ item, index }) => (
+            <ZoomableImage
+              uri={item}
+              externalScale={index === currentIndex ? btnScale : 1}
+              onScaleReport={(pct, z) => {
+                setZoomPct(pct);
+                setIsAnyZoomed(z);
+              }}
+              onDismiss={onClose}
+            />
+          )}
         />
 
         {images.length > 1 && (
@@ -240,7 +320,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 20,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -248,12 +328,32 @@ const styles = StyleSheet.create({
   },
   counter: {
     color: colors.white,
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '800',
   },
+  zoomBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(139,92,246,0.28)',
+    borderWidth: 1,
+    borderColor: colors.borderBrand,
+  },
+  zoomBadgeTxt: { color: colors.brandBright, fontSize: 11, fontWeight: '800' },
   controls: {
     flexDirection: 'row',
-    gap: 10,
+    alignItems: 'center',
+    gap: 7,
+  },
+  ctrlBtnSm: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(15,23,42,0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   ctrlBtn: {
     width: 40,
@@ -274,7 +374,7 @@ const styles = StyleSheet.create({
   },
   zoomWrap: {
     width: SCREEN_W,
-    height: SCREEN_H * 0.78,
+    height: SCREEN_H * 0.76,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -290,11 +390,11 @@ const styles = StyleSheet.create({
   dot: {
     width: 7,
     height: 7,
-    borderRadius: 4,
-    backgroundColor: 'rgba(255,255,255,0.35)',
+    borderRadius: 3.5,
+    backgroundColor: 'rgba(255,255,255,0.28)',
   },
   dotActive: {
     width: 22,
-    backgroundColor: colors.white,
+    backgroundColor: colors.brandBright,
   },
 });

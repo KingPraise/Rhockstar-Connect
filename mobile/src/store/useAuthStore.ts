@@ -3,6 +3,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { User as FirebaseUser } from 'firebase/auth';
 
 export const CACHED_PROFILE_KEY = 'rhockstar_mobile_cached_profile';
+export const AI_WIDGET_VISIBLE_KEY = 'rhockstar_ai_widget_visible';
+
+export interface UserExperienceItem {
+  id?: string;
+  role: string;
+  company: string;
+  period: string;
+  description?: string;
+}
 
 export interface UserLocation {
   city?: string;
@@ -35,13 +44,26 @@ export interface UserProfile {
   education?: string;
   certifications?: string[];
   portfolio?: string[];
+  experience?: UserExperienceItem[];
+  industry?: string;
+  companySize?: string;
+  foundedYear?: string;
   resumeUrl?: string;
   socialLinks?: Record<string, string>;
   visibility?: 'public' | 'connections' | 'private';
+  notificationSettings?: {
+    messages?: boolean;
+    likesComments?: boolean;
+    connections?: boolean;
+    jobs?: boolean;
+    dating?: boolean;
+    announcements?: boolean;
+  };
   isProfessional?: boolean;
   professionalCategory?: string;
   profileTheme?: string;
   datingActive?: boolean;
+  datingSafetyAccepted?: boolean;
   datingInterests?: string[];
   datingGoals?: string;
   datingPhotos?: string[];
@@ -52,20 +74,28 @@ export interface UserProfile {
   role?: 'admin' | 'user';
   accountType?: 'standard' | 'employer';
   isBanned?: boolean;
+  isBoosted?: boolean;
+  boostedUntil?: string;
   subscriptionTier?: 'free' | 'pro' | 'elite';
   subscriptionStatus?: 'active' | 'inactive';
+  subscriptionSource?: 'paid' | 'giveaway' | 'referral' | 'admin_grant';
+  acquisitionType?: 'paid' | 'reward' | 'giveaway';
   premiumUntil?: string;
   savedPosts?: string[];
   blockedUsers?: string[];
   fcmTokens?: string[];
   referralCode?: string;
   referralCount?: number;
+  claimedRewards?: string[];
+  extraJobApps?: number;
+  badges?: string[];
   stardomXP?: number;
   stardomRank?: string;
   streakCount?: number;
   longestStreak?: number;
   lastActiveDate?: string;
   isOnline?: boolean;
+  createdAt?: unknown;
   lastSeen?: unknown;
   lastLogin?: unknown;
 }
@@ -73,6 +103,8 @@ export interface UserProfile {
 interface AuthState {
   user: FirebaseUser | null;
   profile: UserProfile | null;
+  isGuest: boolean;
+  aiWidgetVisible: boolean;
   isLoading: boolean;
   hasHydratedCache: boolean;
   unreadNotifications: number;
@@ -80,6 +112,8 @@ interface AuthState {
   unreadCommunities: number;
   setUser: (user: FirebaseUser | null) => void;
   setProfile: (profile: UserProfile | null) => void;
+  setGuest: (guest: boolean) => void;
+  setAiWidgetVisible: (visible: boolean) => void;
   setLoading: (loading: boolean) => void;
   setHasHydratedCache: (ready: boolean) => void;
   setUnreadNotifications: (count: number) => void;
@@ -92,12 +126,14 @@ interface AuthState {
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   profile: null,
+  isGuest: false,
+  aiWidgetVisible: true,
   isLoading: true,
   hasHydratedCache: false,
   unreadNotifications: 0,
   unreadMessages: 0,
   unreadCommunities: 0,
-  setUser: (user) => set({ user }),
+  setUser: (user) => set((s) => ({ user, isGuest: user ? false : s.isGuest })),
   setProfile: (profile) => {
     set({ profile });
     if (profile) {
@@ -106,6 +142,11 @@ export const useAuthStore = create<AuthState>((set) => ({
       AsyncStorage.removeItem(CACHED_PROFILE_KEY).catch(() => {});
     }
   },
+  setGuest: (isGuest) => set({ isGuest }),
+  setAiWidgetVisible: (aiWidgetVisible) => {
+    set({ aiWidgetVisible });
+    AsyncStorage.setItem(AI_WIDGET_VISIBLE_KEY, aiWidgetVisible ? '1' : '0').catch(() => {});
+  },
   setLoading: (isLoading) => set({ isLoading }),
   setHasHydratedCache: (hasHydratedCache) => set({ hasHydratedCache }),
   setUnreadNotifications: (unreadNotifications) => set({ unreadNotifications }),
@@ -113,7 +154,13 @@ export const useAuthStore = create<AuthState>((set) => ({
   setUnreadCommunities: (unreadCommunities) => set({ unreadCommunities }),
   hydrateCachedProfile: async () => {
     try {
-      const raw = await AsyncStorage.getItem(CACHED_PROFILE_KEY);
+      const [raw, aiVis] = await Promise.all([
+        AsyncStorage.getItem(CACHED_PROFILE_KEY),
+        AsyncStorage.getItem(AI_WIDGET_VISIBLE_KEY),
+      ]);
+      if (aiVis !== null) {
+        set({ aiWidgetVisible: aiVis !== '0' });
+      }
       if (raw) {
         const parsed = JSON.parse(raw) as UserProfile;
         if (parsed?.uid) {
@@ -132,6 +179,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({
       user: null,
       profile: null,
+      isGuest: false,
       isLoading: false,
       unreadNotifications: 0,
       unreadMessages: 0,

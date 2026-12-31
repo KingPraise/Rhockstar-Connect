@@ -35,11 +35,12 @@ function TabIcon({
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
-  const { unreadMessages } = useAuthStore();
+  const { profile, unreadMessages, unreadCommunities } = useAuthStore();
   const chromeHidden = useChromeStore((s) => s.hidden);
   const showChrome = useChromeStore((s) => s.show);
 
   const tabHeight = 60 + Math.max(insets.bottom, 6);
+  const isEmployer = profile?.accountType === 'employer';
 
   return (
     <View style={{ flex: 1 }}>
@@ -84,6 +85,7 @@ export default function TabsLayout() {
           name="dating"
           options={{
             title: 'Dating',
+            href: isEmployer ? null : undefined,
             tabBarActiveTintColor: colors.rose,
             tabBarIcon: ({ focused, color }) => (
               <TabIcon name="heart-outline" focusedName="heart" focused={focused} color={color} />
@@ -115,7 +117,7 @@ export default function TabsLayout() {
                 focusedName="chatbubbles"
                 focused={focused}
                 color={color}
-                badge={unreadMessages}
+                badge={unreadMessages + unreadCommunities}
               />
             ),
           }}

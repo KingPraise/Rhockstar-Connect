@@ -23,13 +23,20 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot, serverTimestamp, updateDoc } from 'firebase/firestore';
+import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { db } from '../../src/lib/firebase';
 import {
+  acceptJoinRequest,
+  cancelJoinRequest,
+  declineJoinRequest,
+  deleteCommunityMessage,
   fetchUserById,
   joinCommunity,
   leaveCommunity,
+  removeMemberFromCommunity,
+  requestToJoinCommunity,
   sendCommunityMessage,
   subscribeToCommunityMessages,
   type ChatMessage,
@@ -53,6 +60,10 @@ export default function CommunityChatScreen() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [membersList, setMembersList] = useState<UserProfile[]>([]);
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  const [memberQuery, setMemberQuery] = useState('');
+  const [requestUsers, setRequestUsers] = useState<UserProfile[]>([]);
+  const [msgSheet, setMsgSheet] = useState<(ChatMessage & { senderName?: string }) | null>(null);
+  const [replyTo, setReplyTo] = useState<string | null>(null);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [isRecording, setIsRecording] = useState(false);
@@ -81,6 +92,35 @@ export default function CommunityChatScreen() {
   }, [infoOpen, community?.members]);
 
   const isMember = Boolean(profile?.uid && community?.members?.includes(profile.uid));
+  const creatorUid = community?.creatorId || community?.createdBy;
+  const isCommAdmin = Boolean(
+    profile?.uid &&
+      (profile.role === 'admin' ||
+        creatorUid === profile.uid ||
+        community?.admins?.includes(profile.uid))
+  );
+  const accessType = community?.accessType || 'public';
+  const hasRequested = Boolean(profile?.uid && community?.joinRequests?.includes(profile.uid));
+  const gated = !isMember && accessType !== 'public' && !isCommAdmin;
+
+  useEffect(() => {
+    if (!isCommAdmin || !community?.joinRequests?.length) {
+      setRequestUsers([]);
+      return;
+    }
+    void Promise.all(community.joinRequests.slice(0, 20).map((u) => fetchUserById(u))).then((r) =>
+      setRequestUsers(r.filter(Boolean) as UserProfile[])
+    );
+  }, [isCommAdmin, community?.joinRequests?.length]);
+
+  // Mark community read for unread badge tracking
+  useEffect(() => {
+    if (!id || !profile?.uid || !isMember) return;
+    void updateDoc(doc(db, 'communities', id), {
+      [`lastReadBy.${profile.uid}`]: serverTimestamp(),
+    }).catch(() => {});
+  }, [id, profile?.uid, isMember, messages.length]);
+
   const blocked = new Set(profile?.blockedUsers || []);
   const visibleMsgs = messages.filter((m) => !blocked.has(m.senderId));
 
@@ -89,8 +129,13 @@ export default function CommunityChatScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (isMember) {
       await leaveCommunity(id, profile.uid);
-    } else {
+    } else if (accessType === 'public') {
       await joinCommunity(id, profile.uid);
+    } else if (hasRequested) {
+      await cancelJoinRequest(id, profile.uid);
+    } else {
+      await requestToJoinCommunity(id, profile.uid);
+      Alert.alert('Request Sent', 'The community admins will review your join request.');
     }
   };
 
@@ -104,8 +149,9 @@ export default function CommunityChatScreen() {
     if (!id || !profile || sending) return;
     if (!text.trim() && !media?.imageUri && !media?.audioUri && !media?.documentUri) return;
     setSending(true);
-    const body = text;
+    const body = replyTo ? `↩️ ${replyTo}\n${text}` : text;
     setText('');
+    setReplyTo(null);
     try {
       await sendCommunityMessage(id, profile, body, media);
     } catch (err) {
@@ -176,11 +222,25 @@ export default function CommunityChatScreen() {
           onPress={() => void handleToggleMembership()}
         >
           <Text style={[styles.joinTxt, isMember && { color: colors.textSecondary }]}>
-            {isMember ? 'Joined' : 'Join'}
+            {isMember ? 'Joined' : accessType === 'public' ? 'Join' : hasRequested ? 'Requested' : 'Request'}
           </Text>
         </Pressable>
       </View>
 
+      {gated ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 }}>
+          <Ionicons name="lock-closed" size={46} color={colors.amber} />
+          <Text style={{ color: colors.white, fontSize: 19, fontWeight: '900', textAlign: 'center' }}>
+            {accessType === 'locked' ? 'Locked Community' : 'Private Community'}
+          </Text>
+          <Text style={{ color: colors.textMuted, fontSize: 13.5, textAlign: 'center', lineHeight: 20 }}>
+            {community?.description || 'Request to join to read and send messages in this community.'}
+          </Text>
+          <Pressable style={[styles.joinBtn, { paddingHorizontal: 22, paddingVertical: 11 }]} onPress={() => void handleToggleMembership()}>
+            <Text style={styles.joinTxt}>{hasRequested ? 'Cancel Join Request' : 'Request to Join'}</Text>
+          </Pressable>
+        </View>
+      ) : (
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <FlatList
           ref={listRef}
@@ -189,11 +249,25 @@ export default function CommunityChatScreen() {
           contentContainerStyle={styles.list}
           renderItem={({ item }) => {
             const mine = item.senderId === profile?.uid;
+            const isCreator = item.senderId === creatorUid;
+            const isMod = community?.admins?.includes(item.senderId);
             return (
-              <View style={[styles.bubble, mine ? styles.mine : styles.other]}>
+              <Pressable
+                onLongPress={() => setMsgSheet(item)}
+                onPress={() => setMsgSheet(item)}
+                style={[styles.bubble, mine ? styles.mine : styles.other]}
+              >
                 {!mine && Boolean(item.senderName) && (
-                  <Pressable onPress={() => router.push(`/user/${item.senderId}`)}>
+                  <Pressable
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
+                    onPress={() => router.push(`/user/${item.senderId}`)}
+                  >
                     <Text style={styles.sender}>{item.senderName}</Text>
+                    {(isCreator || isMod) && (
+                      <Text style={{ color: colors.amber, fontSize: 9, fontWeight: '900' }}>
+                        {isCreator ? 'CREATOR' : 'MOD'}
+                      </Text>
+                    )}
                   </Pressable>
                 )}
                 {item.type === 'image' && Boolean(item.mediaUrl) && (
@@ -213,7 +287,7 @@ export default function CommunityChatScreen() {
                   </Pressable>
                 )}
                 {Boolean(item.text) && <Text style={styles.msg}>{item.text}</Text>}
-              </View>
+              </Pressable>
             );
           }}
         />
@@ -244,6 +318,48 @@ export default function CommunityChatScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
+      )}
+
+      {/* Message Actions Sheet */}
+      <Modal visible={Boolean(msgSheet)} transparent animationType="slide" onRequestClose={() => setMsgSheet(null)}>
+        <Pressable style={styles.backdrop} onPress={() => setMsgSheet(null)}>
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + 18 }]}>
+            <Text style={styles.sheetTitle}>Message Options</Text>
+            <Pressable
+              style={styles.memberRow}
+              onPress={() => {
+                setReplyTo((msgSheet?.text || '').slice(0, 60));
+                setMsgSheet(null);
+              }}
+            >
+              <Ionicons name="arrow-undo-outline" size={19} color={colors.brandBright} />
+              <Text style={{ color: colors.white, fontSize: 14.5, fontWeight: '700' }}>Reply</Text>
+            </Pressable>
+            <Pressable
+              style={styles.memberRow}
+              onPress={async () => {
+                await Clipboard.setStringAsync(msgSheet?.text || '');
+                setMsgSheet(null);
+              }}
+            >
+              <Ionicons name="copy-outline" size={19} color={colors.white} />
+              <Text style={{ color: colors.white, fontSize: 14.5, fontWeight: '700' }}>Copy Text</Text>
+            </Pressable>
+            {(msgSheet?.senderId === profile?.uid || isCommAdmin) && (
+              <Pressable
+                style={styles.memberRow}
+                onPress={async () => {
+                  if (id && msgSheet) await deleteCommunityMessage(id, msgSheet.id);
+                  setMsgSheet(null);
+                }}
+              >
+                <Ionicons name="trash-outline" size={19} color={colors.rose} />
+                <Text style={{ color: colors.rose, fontSize: 14.5, fontWeight: '700' }}>Delete Message</Text>
+              </Pressable>
+            )}
+          </View>
+        </Pressable>
+      </Modal>
 
       {/* Attachment Sheet */}
       <Modal visible={attachOpen} transparent animationType="fade" onRequestClose={() => setAttachOpen(false)}>
@@ -290,8 +406,36 @@ export default function CommunityChatScreen() {
             <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '800', marginTop: 6 }}>
               MEMBERS ({community?.membersCount || membersList.length})
             </Text>
+            {isCommAdmin && requestUsers.length > 0 && (
+              <View style={{ gap: 6 }}>
+                <Text style={{ color: colors.amber, fontSize: 12, fontWeight: '800' }}>
+                  PENDING REQUESTS ({requestUsers.length})
+                </Text>
+                {requestUsers.map((u) => (
+                  <View key={u.uid} style={styles.memberRow}>
+                    <Avatar uri={u.avatar} name={u.fullName} size={32} />
+                    <Text style={{ flex: 1, color: colors.white, fontSize: 13, fontWeight: '700' }}>{u.fullName}</Text>
+                    <Pressable onPress={() => id && void acceptJoinRequest(id, u.uid)}>
+                      <Ionicons name="checkmark-circle" size={24} color={colors.emerald} />
+                    </Pressable>
+                    <Pressable onPress={() => id && void declineJoinRequest(id, u.uid)}>
+                      <Ionicons name="close-circle" size={24} color={colors.rose} />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            )}
+            <TextInput
+              style={styles.input}
+              placeholder="Search members..."
+              placeholderTextColor={colors.textDim}
+              value={memberQuery}
+              onChangeText={setMemberQuery}
+            />
             <FlatList
-              data={membersList}
+              data={membersList.filter((m) =>
+                `${m.fullName} ${m.username}`.toLowerCase().includes(memberQuery.trim().toLowerCase())
+              )}
               keyExtractor={(u) => u.uid}
               renderItem={({ item }) => (
                 <Pressable
@@ -303,9 +447,31 @@ export default function CommunityChatScreen() {
                 >
                   <Avatar uri={item.avatar} name={item.fullName} size={36} />
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.white, fontSize: 13.5, fontWeight: '700' }}>{item.fullName}</Text>
+                    <Text style={{ color: colors.white, fontSize: 13.5, fontWeight: '700' }}>
+                      {item.fullName}
+                      {item.uid === creatorUid ? '  👑' : community?.admins?.includes(item.uid) ? '  🛡️' : ''}
+                    </Text>
                     <Text style={{ color: colors.textMuted, fontSize: 11.5 }}>@{item.username}</Text>
                   </View>
+                  {isCommAdmin && item.uid !== creatorUid && item.uid !== profile?.uid && (
+                    <Pressable
+                      onPress={() => {
+                        Alert.alert('Remove Member?', `Remove ${item.fullName} from this community?`, [
+                          { text: 'Cancel', style: 'cancel' },
+                          {
+                            text: 'Remove',
+                            style: 'destructive',
+                            onPress: () => {
+                              if (id) void removeMemberFromCommunity(id, item.uid);
+                              setMembersList((p) => p.filter((x) => x.uid !== item.uid));
+                            },
+                          },
+                        ]);
+                      }}
+                    >
+                      <Ionicons name="person-remove-outline" size={18} color={colors.rose} />
+                    </Pressable>
+                  )}
                 </Pressable>
               )}
             />

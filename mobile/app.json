@@ -76,6 +76,41 @@
               "scheme": "https",
               "host": "rhockstarconnect.com",
               "pathPrefix": "/profile"
+            },
+            {
+              "scheme": "https",
+              "host": "rhockstarconnect.com",
+              "pathPrefix": "/notifications"
+            },
+            {
+              "scheme": "https",
+              "host": "rhockstarconnect.com",
+              "pathPrefix": "/network"
+            },
+            {
+              "scheme": "https",
+              "host": "rhockstarconnect.com",
+              "pathPrefix": "/post"
+            },
+            {
+              "scheme": "https",
+              "host": "rhockstarconnect.com",
+              "pathPrefix": "/user"
+            },
+            {
+              "scheme": "https",
+              "host": "rhockstarconnect.com",
+              "pathPrefix": "/company"
+            },
+            {
+              "scheme": "https",
+              "host": "rhockstarconnect.com",
+              "pathPrefix": "/referrals"
+            },
+            {
+              "scheme": "https",
+              "host": "rhockstarconnect.com",
+              "pathPrefix": "/delete-account"
             }
           ],
           "category": [

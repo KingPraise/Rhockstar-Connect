@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import {
@@ -25,24 +26,51 @@ import {
   type JobApplication,
   type JobListing,
 } from '../../src/lib/services';
-import { router } from 'expo-router';
-import { calculateProfileProgress } from '../../src/lib/profileProgress';
+import { formatLocation, timeAgo } from '../../src/lib/age';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { useSmartScrollChrome } from '../../src/store/useChromeStore';
+import { promptGuestAuth } from '../../src/components/AuthRequiredModal';
 import { BrandHeader } from '../../src/components/BrandHeader';
 import { GradientButton } from '../../src/components/GradientButton';
+import { promptPremiumLock } from '../../src/components/PremiumLockModal';
 import { SkeletonBox } from '../../src/components/Skeleton';
+import { showToast } from '../../src/components/ToastBanner';
 import { colors } from '../../src/theme/colors';
 
 const FILTERS = ['All', 'Remote', 'Full-time', 'Part-time', 'Internship', 'Contract'] as const;
 
+function friendlyTrackerMeta(status?: string): {
+  label: string;
+  color: string;
+  icon: keyof typeof Ionicons.glyphMap;
+} {
+  switch (status) {
+    case 'screening':
+    case 'reviewed':
+      return { label: 'Viewed by Employer', color: colors.cyan, icon: 'eye-outline' };
+    case 'interview':
+    case 'interviewing':
+      return { label: 'Interview Stage', color: colors.amber, icon: 'videocam-outline' };
+    case 'accepted':
+      return { label: 'Offer Extended', color: colors.emerald, icon: 'ribbon-outline' };
+    case 'hired':
+      return { label: 'Hired 🎉', color: '#06b6d4', icon: 'trophy-outline' };
+    case 'rejected':
+      return { label: 'Not Selected', color: colors.rose, icon: 'close-circle-outline' };
+    default:
+      return { label: 'Submitted • Pending Review', color: '#a78bfa', icon: 'time-outline' };
+  }
+}
+
 export default function JobsScreen() {
   const insets = useSafeAreaInsets();
+  const { jobId: deepJobId } = useLocalSearchParams<{ jobId?: string }>();
   const { profile } = useAuthStore();
   const { onScroll } = useSmartScrollChrome();
-  const [tab, setTab] = useState<'discover' | 'applied'>('discover');
+  const [tab, setTab] = useState<'discover' | 'recommended' | 'applied'>('discover');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('All');
+  const [maxFetch, setMaxFetch] = useState(50);
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [apps, setApps] = useState<JobApplication[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,10 +78,16 @@ export default function JobsScreen() {
   const [selectedJob, setSelectedJob] = useState<JobListing | null>(null);
   const [coverLetter, setCoverLetter] = useState('');
   const [applying, setApplying] = useState(false);
+  const [missingChecklist, setMissingChecklist] = useState<string[] | null>(null);
 
-  const loadJobs = async () => {
+  const isPaid =
+    profile?.role === 'admin' ||
+    profile?.subscriptionTier === 'pro' ||
+    profile?.subscriptionTier === 'elite';
+
+  const loadJobs = async (limitVal = maxFetch) => {
     const [jList, aList] = await Promise.all([
-      fetchJobs(),
+      fetchJobs(limitVal),
       profile?.uid ? fetchUserApplications(profile.uid) : Promise.resolve([]),
     ]);
     setJobs(jList);
@@ -63,22 +97,98 @@ export default function JobsScreen() {
   };
 
   useEffect(() => {
-    void loadJobs();
-  }, [profile?.uid]);
+    void loadJobs(maxFetch);
+  }, [profile?.uid, maxFetch]);
+
+  // Open ?jobId= deep-linked job automatically once loaded
+  useEffect(() => {
+    if (!deepJobId || jobs.length === 0) return;
+    const found = jobs.find((j) => j.id === deepJobId);
+    if (found) setSelectedJob(found);
+  }, [deepJobId, jobs.length]);
 
   const appliedIds = useMemo(() => new Set(apps.map((a) => a.jobId)), [apps]);
 
   const filteredJobs = useMemo(() => {
     const q = search.trim().toLowerCase();
     return jobs.filter((job) => {
-      if (filter !== 'All' && job.type !== filter) return false;
-      if (q && !`${job.title} ${job.company} ${job.location}`.toLowerCase().includes(q)) return false;
+      if (filter === 'Remote') {
+        if (job.type !== 'Remote' && !/remote/i.test(job.location || '')) return false;
+      } else if (filter !== 'All' && job.type !== filter) {
+        return false;
+      }
+      if (
+        q &&
+        !`${job.title} ${job.company} ${job.location} ${job.department || ''}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
   }, [jobs, filter, search]);
 
-  const submitApplicationNow = async () => {
-    if (!profile || !selectedJob || selectedJob.status === 'filled') return;
+  const recommendedJobs = useMemo(() => {
+    return [...filteredJobs]
+      .filter(
+        (j) =>
+          j.status !== 'filled' &&
+          (computeJobMatchScore(j, profile?.skills) >= 58 ||
+            /\b(senior|lead|manager|engineer|designer|product)\b/i.test(j.title))
+      )
+      .sort(
+        (a, b) =>
+          computeJobMatchScore(b, profile?.skills) - computeJobMatchScore(a, profile?.skills)
+      );
+  }, [filteredJobs, profile?.skills]);
+
+  const checkReadiness = (): string[] => {
+    if (!profile) return [];
+    const missing: string[] = [];
+    if (!profile.headline?.trim()) missing.push('Professional Headline');
+    if (!profile.bio || profile.bio.trim().length < 10) missing.push('Short Bio (10+ characters)');
+    if (!formatLocation(profile.location)) missing.push('City & State Location');
+    if (!profile.skills || profile.skills.length === 0) missing.push('At least 1 Skill');
+    return missing;
+  };
+
+  const handleApply = async () => {
+    if (!profile) {
+      setSelectedJob(null);
+      promptGuestAuth('apply for jobs');
+      return;
+    }
+    if (!selectedJob || selectedJob.status === 'filled') return;
+
+    // 1. Featured Job Pro/Elite lock
+    if (selectedJob.isFeatured && !isPaid) {
+      setSelectedJob(null);
+      promptPremiumLock(
+        'Featured Priority Role',
+        'Featured priority vacancies are reserved for Rhockstar Pro & Elite members.'
+      );
+      return;
+    }
+
+    // 2. Free-tier 2-application allowance (+ referral extraJobApps bonus)
+    const freeCap = 2 + Number(profile.extraJobApps || 0);
+    if (!isPaid && apps.length >= freeCap) {
+      setSelectedJob(null);
+      promptPremiumLock(
+        'Free Application Limit Reached',
+        `Free accounts include ${freeCap} job applications. Upgrade to Pro or Elite (or invite friends!) for unlimited applications.`
+      );
+      return;
+    }
+
+    // 3. Hard Profile Readiness Gate (matching CompleteProfileToApplyModal on Web)
+    const missing = checkReadiness();
+    if (missing.length > 0) {
+      setMissingChecklist(missing);
+      return;
+    }
+
     setApplying(true);
     try {
       await applyForJobListing(selectedJob, profile, coverLetter);
@@ -89,6 +199,7 @@ export default function JobsScreen() {
           jobId: selectedJob.id,
           jobTitle: selectedJob.title,
           company: selectedJob.company,
+          resumeUrl: profile.resumeUrl,
           status: 'pending',
           applicantId: profile.uid,
           applicantName: profile.fullName,
@@ -98,36 +209,12 @@ export default function JobsScreen() {
       ]);
       setCoverLetter('');
       setSelectedJob(null);
-      Alert.alert('Application Sent!', 'Your profile has been sent to the employer.');
+      showToast('Application submitted to employer!', 'success');
     } catch {
       Alert.alert('Error', 'Could not submit application.');
     } finally {
       setApplying(false);
     }
-  };
-
-  const handleApply = async () => {
-    if (!profile || !selectedJob || selectedJob.status === 'filled') return;
-    const { percentage, missing } = calculateProfileProgress(profile);
-    if (percentage < 60) {
-      Alert.alert(
-        `Profile ${percentage}% Complete`,
-        `Employers prefer complete profiles. Missing: ${missing.slice(0, 3).join(', ')}.`,
-        [
-          {
-            text: 'Update Profile',
-            onPress: () => {
-              setSelectedJob(null);
-              router.push('/edit-profile');
-            },
-          },
-          { text: 'Apply Anyway', onPress: () => void submitApplicationNow() },
-          { text: 'Cancel', style: 'cancel' },
-        ]
-      );
-      return;
-    }
-    await submitApplicationNow();
   };
 
   const handleOwnerAction = async (job: JobListing) => {
@@ -164,26 +251,41 @@ export default function JobsScreen() {
     ]);
   };
 
+  const activeJobFeed = tab === 'recommended' ? recommendedJobs : filteredJobs;
+
   return (
     <View style={styles.root}>
       <BrandHeader title="Jobs" showLogo={false} collapsible />
 
-      {/* Mobile-First Native Search + Segmented Tabs */}
       <View style={styles.topPanel}>
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={18} color={colors.textDim} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search roles, companies, cities..."
-            placeholderTextColor={colors.textDim}
-            value={search}
-            onChangeText={setSearch}
-          />
-          {Boolean(search) && (
-            <Pressable onPress={() => setSearch('')}>
-              <Ionicons name="close-circle" size={18} color={colors.textMuted} />
-            </Pressable>
-          )}
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={[styles.searchBar, { flex: 1 }]}>
+            <Ionicons name="search" size={18} color={colors.textDim} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search roles, companies, Remote..."
+              placeholderTextColor={colors.textDim}
+              value={search}
+              onChangeText={setSearch}
+            />
+            {Boolean(search) && (
+              <Pressable onPress={() => setSearch('')}>
+                <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+              </Pressable>
+            )}
+          </View>
+          <Pressable
+            style={styles.postJobBtn}
+            onPress={() => {
+              if (!profile) {
+                promptGuestAuth('post a job vacancy');
+                return;
+              }
+              router.push('/jobs-post' as never);
+            }}
+          >
+            <Ionicons name="add" size={20} color={colors.white} />
+          </Pressable>
         </View>
 
         <View style={styles.segment}>
@@ -191,21 +293,29 @@ export default function JobsScreen() {
             style={[styles.segBtn, tab === 'discover' && styles.segActive]}
             onPress={() => setTab('discover')}
           >
-            <Text style={[styles.segText, tab === 'discover' && { color: colors.white }]}>
+            <Text style={[styles.segText, tab === 'discover' && { color: colors.white }]} numberOfLines={1}>
               Discover ({filteredJobs.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.segBtn, tab === 'recommended' && styles.segActive]}
+            onPress={() => setTab('recommended')}
+          >
+            <Text style={[styles.segText, tab === 'recommended' && { color: colors.white }]} numberOfLines={1}>
+              For You ({recommendedJobs.length})
             </Text>
           </Pressable>
           <Pressable
             style={[styles.segBtn, tab === 'applied' && styles.segActive]}
             onPress={() => setTab('applied')}
           >
-            <Text style={[styles.segText, tab === 'applied' && { color: colors.white }]}>
+            <Text style={[styles.segText, tab === 'applied' && { color: colors.white }]} numberOfLines={1}>
               Applied ({apps.length})
             </Text>
           </Pressable>
         </View>
 
-        {tab === 'discover' && (
+        {tab !== 'applied' && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -236,13 +346,17 @@ export default function JobsScreen() {
             <SkeletonBox key={i} style={{ width: '100%', height: 132, borderRadius: 20 }} />
           ))}
         </View>
-      ) : tab === 'discover' ? (
+      ) : tab !== 'applied' ? (
         <FlatList
-          data={filteredJobs}
+          data={activeJobFeed}
           keyExtractor={(j) => j.id}
           onScroll={onScroll}
           scrollEventThrottle={16}
           contentContainerStyle={styles.list}
+          onEndReached={() => {
+            if (jobs.length >= maxFetch) setMaxFetch((m) => m + 30);
+          }}
+          onEndReachedThreshold={0.4}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -257,12 +371,18 @@ export default function JobsScreen() {
             const match = computeJobMatchScore(item, profile?.skills);
             const isFilled = item.status === 'filled';
             const isApplied = appliedIds.has(item.id);
-            const isOwner = Boolean(profile?.uid && item.companyId === profile.uid);
+            const isOwner = Boolean(
+              profile?.uid && (item.companyId === profile.uid || item.employerId === profile.uid)
+            );
 
             return (
-              <Animated.View entering={FadeInDown.delay(Math.min(index, 5) * 40).duration(260)}>
+              <Animated.View entering={FadeInDown.delay(Math.min(index, 5) * 35).duration(240)}>
                 <Pressable
-                  style={({ pressed }) => [styles.jobCard, pressed && { opacity: 0.88, transform: [{ scale: 0.99 }] }]}
+                  style={({ pressed }) => [
+                    styles.jobCard,
+                    deepJobId === item.id && { borderColor: colors.cyan },
+                    pressed && { opacity: 0.88, transform: [{ scale: 0.99 }] },
+                  ]}
                   onPress={() => {
                     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     setSelectedJob(item);
@@ -276,11 +396,20 @@ export default function JobsScreen() {
                     </View>
 
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={styles.jobTitle} numberOfLines={2}>
-                        {item.title}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={[styles.jobTitle, { flex: 1 }]} numberOfLines={2}>
+                          {item.title}
+                        </Text>
+                        {item.isFeatured && (
+                          <View style={styles.featBadge}>
+                            <Ionicons name="star" size={10} color={colors.amber} />
+                            <Text style={styles.featTxt}>FEATURED</Text>
+                          </View>
+                        )}
+                      </View>
                       <Text style={styles.companyName} numberOfLines={1}>
                         {item.company}
+                        {item.department ? ` • ${item.department}` : ''}
                       </Text>
                     </View>
 
@@ -354,28 +483,54 @@ export default function JobsScreen() {
           data={apps}
           keyExtractor={(a) => a.id}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <View style={styles.jobCard}>
-              <Text style={styles.jobTitle}>{item.jobTitle || 'Role'}</Text>
-              <Text style={styles.companyName}>{item.company}</Text>
-              <View style={[styles.statusTag, { backgroundColor: colors.brandSoft, alignSelf: 'flex-start', marginTop: 8 }]}>
-                <Text style={[styles.statusTagText, { color: colors.brandBright, textTransform: 'capitalize' }]}>
-                  Status: {item.status}
-                </Text>
+          renderItem={({ item }) => {
+            const tracker = friendlyTrackerMeta(item.status);
+            return (
+              <View style={styles.jobCard}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.jobTitle}>{item.jobTitle || 'Role'}</Text>
+                    <Text style={styles.companyName}>{item.company}</Text>
+                  </View>
+                  <Text style={{ color: colors.textDim, fontSize: 11.5 }}>{timeAgo(item.appliedAt)}</Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.statusTag,
+                    {
+                      backgroundColor: `${tracker.color}20`,
+                      alignSelf: 'flex-start',
+                      borderWidth: 1,
+                      borderColor: `${tracker.color}55`,
+                    },
+                  ]}
+                >
+                  <Ionicons name={tracker.icon} size={13} color={tracker.color} />
+                  <Text style={[styles.statusTagText, { color: tracker.color }]}>
+                    {tracker.label}
+                  </Text>
+                </View>
+
+                {Boolean(item.resumeUrl) && (
+                  <Text style={{ color: colors.emerald, fontSize: 11.5, fontWeight: '700' }}>
+                    📎 CV / Resume attached
+                  </Text>
+                )}
               </View>
-            </View>
-          )}
+            );
+          }}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Ionicons name="document-text-outline" size={44} color={colors.textDim} />
               <Text style={styles.emptyTitle}>No applications yet</Text>
-              <Text style={styles.emptySub}>Apply to open roles from the Discover tab.</Text>
+              <Text style={styles.emptySub}>Apply to open roles from Discover or For You.</Text>
             </View>
           }
         />
       )}
 
-      {/* Slide-Up Native Job Details & Quick Apply Sheet */}
+      {/* Slide-Up Job Details & Quick Apply Sheet */}
       <Modal
         visible={Boolean(selectedJob)}
         transparent
@@ -403,6 +558,11 @@ export default function JobsScreen() {
                   <View style={styles.metaChip}>
                     <Text style={styles.metaText}>{selectedJob.type}</Text>
                   </View>
+                  {Boolean(selectedJob.department) && (
+                    <View style={styles.metaChip}>
+                      <Text style={styles.metaText}>{selectedJob.department}</Text>
+                    </View>
+                  )}
                   {Boolean(selectedJob.salary) && (
                     <View style={[styles.metaChip, { backgroundColor: colors.emeraldSoft }]}>
                       <Text style={[styles.metaText, { color: colors.emerald, fontWeight: '800' }]}>
@@ -417,7 +577,20 @@ export default function JobsScreen() {
 
                 {selectedJob.status !== 'filled' && !appliedIds.has(selectedJob.id) && (
                   <>
-                    <Text style={[styles.sectionLabel, { marginTop: 18 }]}>
+                    <View style={styles.cvNotice}>
+                      <Ionicons
+                        name={profile?.resumeUrl ? 'document-attach' : 'alert-circle-outline'}
+                        size={16}
+                        color={profile?.resumeUrl ? colors.emerald : colors.amber}
+                      />
+                      <Text style={{ flex: 1, color: colors.textSecondary, fontSize: 12.5 }}>
+                        {profile?.resumeUrl
+                          ? 'Your uploaded Resume PDF will be attached automatically.'
+                          : 'No Resume PDF uploaded yet — you can add one in Edit Profile → Pro Mode.'}
+                      </Text>
+                    </View>
+
+                    <Text style={[styles.sectionLabel, { marginTop: 14 }]}>
                       Short Note / Cover Letter (Optional)
                     </Text>
                     <TextInput
@@ -451,7 +624,7 @@ export default function JobsScreen() {
               ) : (
                 <GradientButton
                   title="Submit Quick Application"
-                  onPress={handleApply}
+                  onPress={() => void handleApply()}
                   loading={applying}
                   colors={['#0284c7', '#38bdf8']}
                   style={{ marginTop: 14 }}
@@ -460,6 +633,47 @@ export default function JobsScreen() {
             </View>
           </View>
         )}
+      </Modal>
+
+      {/* Hard Profile Readiness Gate Modal */}
+      <Modal
+        visible={Boolean(missingChecklist)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMissingChecklist(null)}
+      >
+        <View style={styles.readyBackdrop}>
+          <View style={styles.readyCard}>
+            <Ionicons name="person-circle-outline" size={40} color={colors.cyan} />
+            <Text style={{ color: colors.white, fontSize: 18.5, fontWeight: '900', textAlign: 'center' }}>
+              Complete Profile to Apply
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, textAlign: 'center', lineHeight: 19 }}>
+              Employers require a complete candidate profile before reviewing applications. Please add:
+            </Text>
+            <View style={{ width: '100%', gap: 6, backgroundColor: colors.card, padding: 12, borderRadius: 14 }}>
+              {(missingChecklist || []).map((m) => (
+                <View key={m} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="ellipse" size={7} color={colors.amber} />
+                  <Text style={{ color: colors.white, fontSize: 13, fontWeight: '700' }}>{m}</Text>
+                </View>
+              ))}
+            </View>
+            <GradientButton
+              title="Complete My Profile Now"
+              onPress={() => {
+                setMissingChecklist(null);
+                setSelectedJob(null);
+                router.push('/edit-profile');
+              }}
+              colors={['#0284c7', '#38bdf8']}
+              style={{ width: '100%' }}
+            />
+            <Pressable onPress={() => setMissingChecklist(null)} style={{ paddingVertical: 4 }}>
+              <Text style={{ color: colors.textMuted, fontSize: 12.5, fontWeight: '700' }}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
       </Modal>
     </View>
   );
@@ -488,6 +702,14 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   searchInput: { flex: 1, color: colors.white, fontSize: 14 },
+  postJobBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 13,
+    backgroundColor: '#0284c7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   segment: {
     flexDirection: 'row',
     backgroundColor: colors.input,
@@ -499,7 +721,7 @@ const styles = StyleSheet.create({
   },
   segBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
   segActive: { backgroundColor: '#0284c7' },
-  segText: { color: colors.textMuted, fontSize: 12.5, fontWeight: '700' },
+  segText: { color: colors.textMuted, fontSize: 11.5, fontWeight: '800' },
   filterRow: { gap: 8, paddingRight: 10 },
   pill: {
     paddingHorizontal: 14,
@@ -532,8 +754,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   companyInit: { color: colors.cyan, fontSize: 15, fontWeight: '900' },
-  jobTitle: { color: colors.white, fontSize: 15.5, fontWeight: '800', lineHeight: 20 },
-  companyName: { color: colors.cyan, fontSize: 13, fontWeight: '600', marginTop: 2 },
+  jobTitle: { color: colors.white, fontSize: 15, fontWeight: '800', lineHeight: 20 },
+  featBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: colors.amberSoft,
+  },
+  featTxt: { color: colors.amber, fontSize: 9.5, fontWeight: '900' },
+  companyName: { color: colors.cyan, fontSize: 12.5, fontWeight: '600', marginTop: 2 },
   matchPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -615,6 +847,17 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   descText: { color: colors.textSecondary, fontSize: 14.5, lineHeight: 22 },
+  cvNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+    padding: 11,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
   coverInput: {
     backgroundColor: colors.input,
     borderRadius: 14,
@@ -624,5 +867,23 @@ const styles = StyleSheet.create({
     color: colors.white,
     minHeight: 88,
     textAlignVertical: 'top',
+  },
+  readyBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(2,6,23,0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 22,
+  },
+  readyCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.surface,
+    borderRadius: 24,
+    padding: 22,
+    alignItems: 'center',
+    gap: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.4)',
   },
 });

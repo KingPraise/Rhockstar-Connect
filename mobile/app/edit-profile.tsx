@@ -18,7 +18,7 @@ import { uploadMediaToCloudinary } from '../src/lib/api';
 import { updateUserProfile } from '../src/lib/services';
 import { formatDobIso } from '../src/lib/age';
 import { PROFILE_THEMES } from '../src/lib/profileProgress';
-import { useAuthStore } from '../src/store/useAuthStore';
+import { useAuthStore, type UserExperienceItem } from '../src/store/useAuthStore';
 import { Avatar } from '../src/components/Avatar';
 import { DatePickerModal } from '../src/components/DatePickerModal';
 import { GradientButton } from '../src/components/GradientButton';
@@ -33,10 +33,14 @@ export default function EditProfileScreen() {
 
   // Personal
   const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
+  const [phone, setPhone] = useState('');
+  const [relationship, setRelationship] = useState('');
   const [headline, setHeadline] = useState('');
   const [bio, setBio] = useState('');
   const [city, setCity] = useState('');
   const [stateLoc, setStateLoc] = useState('');
+  const [country, setCountry] = useState('Nigeria');
   const [dob, setDob] = useState<Date>(new Date(2000, 0, 1));
   const [dobPicked, setDobPicked] = useState(false);
   const [dobOpen, setDobOpen] = useState(false);
@@ -44,9 +48,13 @@ export default function EditProfileScreen() {
   const [coverUri, setCoverUri] = useState<string | null>(null);
   const [profileTheme, setProfileTheme] = useState<string>('default');
 
-  // Professional Mode
+  // Professional Mode & Company Metadata
   const [isProfessional, setIsProfessional] = useState(false);
   const [professionalCategory, setProfessionalCategory] = useState('');
+  const [industry, setIndustry] = useState('');
+  const [companySize, setCompanySize] = useState('');
+  const [foundedYear, setFoundedYear] = useState('');
+  const [experience, setExperience] = useState<UserExperienceItem[]>([]);
   const [website, setWebsite] = useState('');
   const [skills, setSkills] = useState('');
   const [education, setEducation] = useState('');
@@ -68,15 +76,20 @@ export default function EditProfileScreen() {
   useEffect(() => {
     if (!profile) return;
     setFullName(profile.fullName || '');
+    setUsername(profile.username || '');
+    setPhone(profile.phone || '');
+    setRelationship(profile.relationship || '');
     setHeadline(profile.headline || '');
     setBio(profile.bio || '');
     if (typeof profile.location === 'object' && profile.location) {
       setCity(profile.location.city || '');
       setStateLoc(profile.location.state || '');
+      setCountry(profile.location.country || 'Nigeria');
     } else if (typeof profile.location === 'string') {
-      const [c, s] = profile.location.split(',');
+      const [c, s, cnt] = profile.location.split(',');
       setCity(c?.trim() || '');
       setStateLoc(s?.trim() || '');
+      if (cnt?.trim()) setCountry(cnt.trim());
     }
     if (profile.dob) {
       const parsed = new Date(profile.dob);
@@ -87,6 +100,10 @@ export default function EditProfileScreen() {
     }
     setIsProfessional(Boolean(profile.isProfessional || profile.accountType === 'employer' || profile.headline || (profile.skills?.length || 0) > 0));
     setProfessionalCategory(profile.professionalCategory || '');
+    setIndustry(profile.industry || '');
+    setCompanySize(profile.companySize || '');
+    setFoundedYear(profile.foundedYear || '');
+    setExperience(profile.experience || []);
     setWebsite(profile.website || '');
     setSkills((profile.skills || []).join(', '));
     setEducation(profile.education || '');
@@ -158,7 +175,7 @@ export default function EditProfileScreen() {
       if (resumeFile) {
         resumeUrl = await uploadMediaToCloudinary(
           resumeFile.uri,
-          'posts',
+          'resumes',
           'auto',
           undefined,
           resumeFile.name,
@@ -166,18 +183,28 @@ export default function EditProfileScreen() {
         );
       }
 
-      const updates = {
+      const cleanHandle = username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+      const usernameChanged = cleanHandle && cleanHandle !== (profile.username || '').toLowerCase();
+
+      const updates: Partial<typeof profile> = {
         fullName: fullName.trim() || profile.fullName,
+        ...(usernameChanged ? { username: cleanHandle } : {}),
+        phone: phone.trim(),
+        relationship: relationship.trim(),
         headline: headline.trim(),
         bio: bio.trim(),
         location: {
           city: city.trim(),
           state: stateLoc.trim(),
-          country: (typeof profile.location === 'object' && profile.location?.country) || 'Nigeria',
+          country: country.trim() || 'Nigeria',
         },
         ...(dobPicked ? { dob: formatDobIso(dob) } : {}),
         isProfessional,
         professionalCategory: professionalCategory.trim(),
+        industry: industry.trim(),
+        companySize: companySize.trim(),
+        foundedYear: foundedYear.trim(),
+        experience: experience.filter((e) => e.role.trim() || e.company.trim()),
         website: website.trim(),
         skills: skills.split(',').map((s) => s.trim()).filter(Boolean),
         education: education.trim(),
@@ -196,7 +223,7 @@ export default function EditProfileScreen() {
         ...(resumeUrl ? { resumeUrl } : {}),
       };
 
-      const res = await updateUserProfile(profile.uid, updates);
+      const res = await updateUserProfile(profile.uid, updates, profile);
       if (res.success) {
         setProfile({ ...profile, ...updates });
         Alert.alert('Saved!', 'Your profile has been updated.');
@@ -285,6 +312,53 @@ export default function EditProfileScreen() {
             <Text style={styles.label}>Full Name</Text>
             <TextInput style={styles.input} value={fullName} onChangeText={setFullName} placeholderTextColor={colors.textDim} />
 
+            <Text style={styles.label}>Username (@handle)</Text>
+            <TextInput
+              style={styles.input}
+              value={username}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="off"
+              onChangeText={(v) => setUsername(v.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+              placeholder="yourhandle"
+              placeholderTextColor={colors.textDim}
+            />
+
+            <Text style={styles.label}>Phone Number (Optional)</Text>
+            <TextInput
+              style={styles.input}
+              value={phone}
+              keyboardType="phone-pad"
+              onChangeText={setPhone}
+              placeholder="+234 800 000 0000"
+              placeholderTextColor={colors.textDim}
+            />
+
+            <Text style={styles.label}>Relationship Status</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+              {['Single', 'Open to Dating', 'In a Relationship', 'Married', 'Prefer not to say'].map((st) => {
+                const active = relationship === st;
+                return (
+                  <Pressable
+                    key={st}
+                    onPress={() => setRelationship(active ? '' : st)}
+                    style={{
+                      paddingHorizontal: 11,
+                      paddingVertical: 7,
+                      borderRadius: 999,
+                      backgroundColor: active ? colors.brand : colors.card,
+                      borderWidth: 1,
+                      borderColor: active ? colors.brandBright : colors.border,
+                    }}
+                  >
+                    <Text style={{ color: active ? colors.white : colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+                      {st}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
             <Text style={styles.label}>Bio</Text>
             <TextInput
               style={[styles.input, { minHeight: 88, textAlignVertical: 'top' }]}
@@ -300,6 +374,9 @@ export default function EditProfileScreen() {
 
             <Text style={styles.label}>State</Text>
             <TextInput style={styles.input} placeholder="e.g. Lagos State" value={stateLoc} onChangeText={setStateLoc} placeholderTextColor={colors.textDim} />
+
+            <Text style={styles.label}>Country</Text>
+            <TextInput style={styles.input} placeholder="e.g. Nigeria" value={country} onChangeText={setCountry} placeholderTextColor={colors.textDim} />
 
             <Text style={styles.label}>Date of Birth</Text>
             <Pressable style={styles.input} onPress={() => setDobOpen(true)}>
@@ -346,6 +423,89 @@ export default function EditProfileScreen() {
 
             <Text style={styles.label}>Website</Text>
             <TextInput style={styles.input} placeholder="https://yoursite.com" autoCapitalize="none" value={website} onChangeText={setWebsite} placeholderTextColor={colors.textDim} />
+
+            {profile?.accountType === 'employer' && (
+              <>
+                <Text style={styles.label}>Company Industry</Text>
+                <TextInput style={styles.input} placeholder="e.g. Fintech, E-commerce, Healthcare" value={industry} onChangeText={setIndustry} placeholderTextColor={colors.textDim} />
+
+                <Text style={styles.label}>Company Size</Text>
+                <TextInput style={styles.input} placeholder="e.g. 11–50 employees" value={companySize} onChangeText={setCompanySize} placeholderTextColor={colors.textDim} />
+
+                <Text style={styles.label}>Founded Year</Text>
+                <TextInput style={styles.input} placeholder="e.g. 2021" keyboardType="number-pad" value={foundedYear} onChangeText={setFoundedYear} placeholderTextColor={colors.textDim} />
+              </>
+            )}
+
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+              <Text style={styles.label}>Work Experience</Text>
+              <Pressable
+                onPress={() =>
+                  setExperience((prev) => [
+                    ...prev,
+                    { id: `${Date.now()}`, role: '', company: '', period: '', description: '' },
+                  ])
+                }
+              >
+                <Text style={{ color: colors.cyan, fontSize: 12.5, fontWeight: '800' }}>+ Add Role</Text>
+              </Pressable>
+            </View>
+            {experience.map((exp, idx) => (
+              <View
+                key={exp.id || idx}
+                style={{
+                  backgroundColor: colors.card,
+                  borderRadius: 14,
+                  padding: 12,
+                  gap: 8,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                }}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={{ color: colors.white, fontSize: 12.5, fontWeight: '800' }}>Role #{idx + 1}</Text>
+                  <Pressable onPress={() => setExperience((p) => p.filter((_, i) => i !== idx))}>
+                    <Ionicons name="trash-outline" size={16} color={colors.rose} />
+                  </Pressable>
+                </View>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Job Title (e.g. Senior Frontend Engineer)"
+                  placeholderTextColor={colors.textDim}
+                  value={exp.role}
+                  onChangeText={(v) =>
+                    setExperience((p) => p.map((x, i) => (i === idx ? { ...x, role: v } : x)))
+                  }
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Company Name"
+                  placeholderTextColor={colors.textDim}
+                  value={exp.company}
+                  onChangeText={(v) =>
+                    setExperience((p) => p.map((x, i) => (i === idx ? { ...x, company: v } : x)))
+                  }
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Period (e.g. 2023 – Present)"
+                  placeholderTextColor={colors.textDim}
+                  value={exp.period}
+                  onChangeText={(v) =>
+                    setExperience((p) => p.map((x, i) => (i === idx ? { ...x, period: v } : x)))
+                  }
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Short summary (optional)"
+                  placeholderTextColor={colors.textDim}
+                  value={exp.description || ''}
+                  onChangeText={(v) =>
+                    setExperience((p) => p.map((x, i) => (i === idx ? { ...x, description: v } : x)))
+                  }
+                />
+              </View>
+            ))}
 
             <Text style={styles.label}>Resume / CV (PDF / DOCX)</Text>
             <Pressable style={styles.cvBtn} onPress={() => void pickResume()}>
@@ -411,8 +571,8 @@ export default function EditProfileScreen() {
       <DatePickerModal
         visible={dobOpen}
         value={dob}
-        maxYear={new Date().getFullYear()}
-        title="Date of Birth"
+        maxYear={new Date().getFullYear() - 18}
+        title="Date of Birth (18+)"
         onSelect={(d) => {
           setDob(d);
           setDobPicked(true);

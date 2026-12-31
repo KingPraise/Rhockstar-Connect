@@ -3,6 +3,7 @@ import {
   Alert,
   FlatList,
   Linking,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -42,11 +43,15 @@ export default function JobApplicantsScreen() {
   const [apps, setApps] = useState<JobApplication[]>([]);
   const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [movingApp, setMovingApp] = useState<JobApplication | null>(null);
 
   const load = async () => {
     if (!jobId) return;
     setLoading(true);
-    const list = await fetchApplicationsForJob(jobId);
+    const list = await fetchApplicationsForJob(
+      jobId,
+      profile?.role === 'admin' ? undefined : profile?.uid
+    );
     setApps(list);
     setLoading(false);
   };
@@ -56,29 +61,25 @@ export default function JobApplicantsScreen() {
   }, [jobId]);
 
   const changeStage = (app: JobApplication) => {
-    Alert.alert(
-      `Move ${app.applicantName}`,
-      'Select new ATS pipeline stage:',
-      [
-        ...STAGES.filter((s) => s.key !== 'all').map((s) => ({
-          text: s.key === app.status ? `✓ ${s.label}` : s.label,
-          onPress: async () => {
-            void Haptics.selectionAsync();
-            const prev = apps;
-            setApps((curr) =>
-              curr.map((a) => (a.id === app.id ? { ...a, status: s.key } : a))
-            );
-            try {
-              await updateApplicationStatus(app.id, s.key);
-            } catch {
-              setApps(prev);
-              Alert.alert('Update Failed', 'Could not update candidate status.');
-            }
-          },
-        })),
-        { text: 'Cancel', style: 'cancel' as const },
-      ]
-    );
+    setMovingApp(app);
+  };
+
+  const applyStage = async (app: JobApplication, nextStage: string) => {
+    setMovingApp(null);
+    void Haptics.selectionAsync();
+    const prev = apps;
+    setApps((curr) => curr.map((a) => (a.id === app.id ? { ...a, status: nextStage } : a)));
+    try {
+      await updateApplicationStatus(app.id, nextStage, {
+        applicantId: app.applicantId,
+        jobTitle: app.jobTitle || title,
+        company: app.company,
+        jobId: app.jobId,
+      });
+    } catch {
+      setApps(prev);
+      Alert.alert('Update Failed', 'Could not update candidate status.');
+    }
   };
 
   const handleMessage = async (app: JobApplication) => {
@@ -184,6 +185,49 @@ export default function JobApplicantsScreen() {
           </View>
         }
       />
+
+      <Modal
+        visible={Boolean(movingApp)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setMovingApp(null)}
+      >
+        <Pressable
+          style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.78)', justifyContent: 'flex-end' }}
+          onPress={() => setMovingApp(null)}
+        >
+          <Pressable
+            style={{
+              backgroundColor: colors.surface,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              padding: 18,
+              paddingBottom: insets.bottom + 20,
+              gap: 6,
+            }}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={{ color: colors.white, fontSize: 16.5, fontWeight: '900', marginBottom: 6 }}>
+              Move {movingApp?.applicantName} to Stage
+            </Text>
+            {STAGES.filter((s) => s.key !== 'all').map((s) => (
+              <Pressable
+                key={s.key}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 11 }}
+                onPress={() => movingApp && void applyStage(movingApp, s.key)}
+              >
+                <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: s.color }} />
+                <Text style={{ flex: 1, color: colors.white, fontSize: 14.5, fontWeight: '700' }}>
+                  {s.label}
+                </Text>
+                {movingApp?.status === s.key && (
+                  <Ionicons name="checkmark-circle" size={18} color={s.color} />
+                )}
+              </Pressable>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }

@@ -24,9 +24,11 @@ import { Avatar } from '../src/components/Avatar';
 import { GradientButton } from '../src/components/GradientButton';
 import { VideoPostPlayer } from '../src/components/VideoPostPlayer';
 import { PhotoEditorModal } from '../src/components/PhotoEditorModal';
+import { showToast } from '../src/components/ToastBanner';
 import { colors } from '../src/theme/colors';
 
 const DRAFT_KEY = 'rhockstar_mobile_post_draft';
+const MAX_POST_CHARS = 60000;
 
 export default function ComposerScreen() {
   const insets = useSafeAreaInsets();
@@ -48,6 +50,9 @@ export default function ComposerScreen() {
     void AsyncStorage.getItem(DRAFT_KEY).then((val) => {
       if (val) setContent(val);
     });
+    if (mode === 'photo') {
+      setTimeout(() => void pickImages(), 250);
+    }
   }, []);
 
   useEffect(() => {
@@ -59,8 +64,9 @@ export default function ComposerScreen() {
   }, [content]);
 
   const handleTextChange = (val: string) => {
-    setContent(val);
-    const match = val.match(/(^|\s)@([a-zA-Z0-9_]*)$/);
+    const bounded = val.length > MAX_POST_CHARS ? val.slice(0, MAX_POST_CHARS) : val;
+    setContent(bounded);
+    const match = bounded.match(/(^|\s)@([a-zA-Z0-9_]*)$/);
     if (match) {
       setMentionQuery(match[2].toLowerCase());
       if (allUsers.length === 0) {
@@ -182,10 +188,10 @@ export default function ComposerScreen() {
     const draftVideo = videoUri;
     const draftDoc = docFile;
 
-    // Background publish when media or docs are attached so users never wait on slow networks!
+    // Background publish when media or docs are attached — keep DRAFT_KEY until upload succeeds!
     if (draftImgs.length > 0 || draftVideo || draftDoc) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      await AsyncStorage.removeItem(DRAFT_KEY);
+      showToast('Uploading post in background...', 'info');
       router.back();
       void createNativePost({
         profile,
@@ -198,6 +204,8 @@ export default function ComposerScreen() {
         poll,
       }).then((res) => {
         if (res.success && res.postId) {
+          void AsyncStorage.removeItem(DRAFT_KEY);
+          showToast('Post published!', 'success');
           void createNotification({
             userId: profile.uid,
             type: 'mention',
@@ -211,7 +219,12 @@ export default function ComposerScreen() {
             link: `/feed?postId=${res.postId}#post-${res.postId}`,
           });
         } else if (!res.success) {
-          Alert.alert('Upload Failed', res.error || 'Could not upload media. Please try again.');
+          // Restore draft text automatically so user never loses their post!
+          if (draftText) void AsyncStorage.setItem(DRAFT_KEY, draftText);
+          Alert.alert(
+            'Upload Failed (Draft Saved)',
+            res.error || 'Could not upload media. Your text draft has been preserved in the composer.'
+          );
         }
       });
       return;
@@ -266,8 +279,20 @@ export default function ComposerScreen() {
             onChangeText={handleTextChange}
             multiline
             autoFocus
+            maxLength={MAX_POST_CHARS}
             textAlignVertical="top"
           />
+          <Text
+            style={{
+              alignSelf: 'flex-end',
+              fontSize: 11.5,
+              fontWeight: '700',
+              color: content.length > MAX_POST_CHARS * 0.9 ? colors.rose : colors.textDim,
+              marginTop: -8,
+            }}
+          >
+            {content.length.toLocaleString()} / {MAX_POST_CHARS.toLocaleString()}
+          </Text>
 
           {/* @Mention Autocomplete */}
           {mentionResults.length > 0 && (
@@ -392,9 +417,12 @@ export default function ComposerScreen() {
       <PhotoEditorModal
         visible={editingImgIdx !== null}
         uri={editingImgIdx !== null ? images[editingImgIdx] : null}
-        onSave={(editedUri) => {
+        onSave={(editedUri, captionOverlay) => {
           if (editingImgIdx === null) return;
           setImages((prev) => prev.map((u, idx) => (idx === editingImgIdx ? editedUri : u)));
+          if (captionOverlay && !content.includes(captionOverlay)) {
+            setContent((prev) => (prev ? `${prev}\n${captionOverlay}` : captionOverlay));
+          }
         }}
         onClose={() => setEditingImgIdx(null)}
       />

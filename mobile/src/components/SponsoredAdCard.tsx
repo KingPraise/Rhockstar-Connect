@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { trackAdClick, trackAdImpression, type Advertisement } from '../lib/services';
 import { Avatar } from './Avatar';
+import { VideoPostPlayer } from './VideoPostPlayer';
 import { colors } from '../theme/colors';
 
 export function SponsoredAdCard({ ad }: { ad: Advertisement }) {
@@ -49,11 +50,16 @@ export function SponsoredAdCard({ ad }: { ad: Advertisement }) {
         <Text style={styles.content} numberOfLines={3}>{ad.content}</Text>
       </View>
 
-      {Boolean(ad.mediaUrl) && (
-        <Pressable onPress={handleOpen}>
-          <Image source={{ uri: ad.mediaUrl }} style={styles.media} contentFit="cover" cachePolicy="memory-disk" />
-        </Pressable>
-      )}
+      {Boolean(ad.mediaUrl) &&
+        (ad.mediaType === 'video' || /\.(mp4|mov|webm)(\?|$)/i.test(ad.mediaUrl || '') ? (
+          <View style={styles.media}>
+            <VideoPostPlayer url={ad.mediaUrl!} />
+          </View>
+        ) : (
+          <Pressable onPress={handleOpen}>
+            <Image source={{ uri: ad.mediaUrl }} style={styles.media} contentFit="cover" cachePolicy="memory-disk" />
+          </Pressable>
+        ))}
 
       <View style={styles.footer}>
         <Text style={styles.url} numberOfLines={1}>

@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -19,46 +20,95 @@ import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import {
   blockUser,
-  fetchDatingMatches,
+  fetchDatingMatchRecords,
   fetchDatingProspects,
   fetchInterestedUsers,
+  fetchSharedCommunityNames,
   getOrCreateChat,
+  reactivateExpiredMatch,
   recordDatingSwipe,
+  updateUserProfile,
+  type DatingMatchRecord,
 } from '../../src/lib/services';
-import { calculateAge, formatLocation, hasCityAndState, isVerifiedUser } from '../../src/lib/age';
+import {
+  calculateAge,
+  formatLocation,
+  getStardomInfo,
+  hasCityAndState,
+  isVerifiedUser,
+} from '../../src/lib/age';
 import { useAuthStore, type UserProfile } from '../../src/store/useAuthStore';
 import { useSmartScrollChrome } from '../../src/store/useChromeStore';
-import { BrandHeader } from '../../src/components/BrandHeader';
 import { Avatar } from '../../src/components/Avatar';
+import { promptGuestAuth } from '../../src/components/AuthRequiredModal';
+import { BrandHeader } from '../../src/components/BrandHeader';
 import { GradientButton } from '../../src/components/GradientButton';
+import { promptPremiumLock } from '../../src/components/PremiumLockModal';
 import { ReportModal } from '../../src/components/ReportModal';
 import { SkeletonBox } from '../../src/components/Skeleton';
+import { showToast } from '../../src/components/ToastBanner';
 import { VoiceNotePlayer } from '../../src/components/VoiceNotePlayer';
 import { colors, gradients } from '../../src/theme/colors';
 
 const { width: W } = Dimensions.get('window');
 const CARD_W = (W - 38) / 2;
 
+function getDailySwipeCap(profile: UserProfile | null): number {
+  if (!profile) return 5;
+  if (
+    profile.role === 'admin' ||
+    profile.subscriptionTier === 'pro' ||
+    profile.subscriptionTier === 'elite'
+  ) {
+    return 9999;
+  }
+  const lv = getStardomInfo(profile.stardomXP || 0).current.level;
+  if (lv >= 5) return 9999;
+  if (lv === 4) return 30;
+  if (lv === 3) return 20;
+  if (lv === 2) return 15;
+  return 10;
+}
+
 export default function DatingScreen() {
   const insets = useSafeAreaInsets();
   const { profile, setProfile } = useAuthStore();
   const { onScroll } = useSmartScrollChrome();
   const [tab, setTab] = useState<'discover' | 'interested' | 'matches'>('discover');
+  const [viewMode, setViewMode] = useState<'grid' | 'swipe'>('grid');
   const [prospects, setProspects] = useState<UserProfile[]>([]);
   const [interested, setInterested] = useState<UserProfile[]>([]);
-  const [matches, setMatches] = useState<UserProfile[]>([]);
+  const [matchRecords, setMatchRecords] = useState<DatingMatchRecord[]>([]);
+  const [expiredDrawerOpen, setExpiredDrawerOpen] = useState(false);
+  const [safetyModalOpen, setSafetyModalOpen] = useState(false);
+  const [swipesToday, setSwipesToday] = useState(0);
   const [locationFilter, setLocationFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [inspecting, setInspecting] = useState<UserProfile | null>(null);
+  const [sharedCircles, setSharedCircles] = useState<string[]>([]);
   const [photoIdx, setPhotoIdx] = useState(0);
   const [matchBanner, setMatchBanner] = useState<UserProfile | null>(null);
   const [reportTarget, setReportTarget] = useState<UserProfile | null>(null);
 
-  // Only block if a recorded DOB explicitly proves the account holder is under 18.
-  // No extra 18+ confirmation step/wall on entry since registration is already 18+!
   const age = calculateAge(profile?.dob);
   const isUnderage = age !== null && age < 18;
   const hasLocation = hasCityAndState(profile?.location);
+  const swipeCap = getDailySwipeCap(profile);
+
+  const todayKey = `rhockstar_swipes_${profile?.uid || 'guest'}_${new Date().toISOString().slice(0, 10)}`;
+
+  useEffect(() => {
+    void AsyncStorage.getItem(todayKey).then((v) => {
+      setSwipesToday(v ? Number(v) || 0 : 0);
+    });
+  }, [todayKey]);
+
+  // Show one-time 18+ safety guidelines checklist only once ever per account
+  useEffect(() => {
+    if (profile && !profile.datingSafetyAccepted && profile.accountType !== 'employer') {
+      setSafetyModalOpen(true);
+    }
+  }, [profile?.uid]);
 
   const loadData = async () => {
     if (!profile?.uid || isUnderage) {
@@ -66,14 +116,14 @@ export default function DatingScreen() {
       return;
     }
     setLoading(true);
-    const [pList, iList, mList] = await Promise.all([
-      fetchDatingProspects(profile.uid, profile.blockedUsers || []),
+    const [pList, iList, mRecords] = await Promise.all([
+      fetchDatingProspects(profile.uid, profile.blockedUsers || [], profile),
       fetchInterestedUsers(profile.uid, profile.blockedUsers || []),
-      fetchDatingMatches(profile.uid),
+      fetchDatingMatchRecords(profile.uid),
     ]);
     setProspects(pList);
     setInterested(iList);
-    setMatches(mList);
+    setMatchRecords(mRecords);
     setLoading(false);
   };
 
@@ -81,8 +131,32 @@ export default function DatingScreen() {
     void loadData();
   }, [profile?.uid]);
 
+  const openInspector = (target: UserProfile) => {
+    setPhotoIdx(0);
+    setInspecting(target);
+    setSharedCircles([]);
+    if (profile?.uid) {
+      void fetchSharedCommunityNames(profile.uid, target.uid).then(setSharedCircles);
+    }
+  };
+
   const handleAction = async (target: UserProfile, action: 'like' | 'pass') => {
-    if (!profile) return;
+    if (!profile) {
+      promptGuestAuth('discover 18+ dating matches');
+      return;
+    }
+    if (swipesToday >= swipeCap) {
+      promptPremiumLock(
+        'Daily Swipe Limit Reached',
+        `You've used your ${swipeCap} daily swipes for your current Stardom rank. Upgrade to Pro or Elite (or level up your Stardom XP!) for unlimited swipes.`
+      );
+      return;
+    }
+
+    const nextCount = swipesToday + 1;
+    setSwipesToday(nextCount);
+    void AsyncStorage.setItem(todayKey, String(nextCount));
+
     void Haptics.impactAsync(
       action === 'like'
         ? Haptics.ImpactFeedbackStyle.Medium
@@ -95,7 +169,17 @@ export default function DatingScreen() {
     if (res.isMatch) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setMatchBanner(target);
-      setMatches((prev) => [target, ...prev.filter((m) => m.uid !== target.uid)]);
+      setMatchRecords((prev) => [
+        {
+          matchId: [profile.uid, target.uid].sort().join('_'),
+          partner: target,
+          createdAtMs: Date.now(),
+          hoursLeft: 48,
+          isExpired: false,
+          hasChatted: false,
+        },
+        ...prev.filter((m) => m.partner.uid !== target.uid),
+      ]);
     }
   };
 
@@ -105,6 +189,28 @@ export default function DatingScreen() {
     setMatchBanner(null);
     router.push(`/chat/${chat.id}`);
   };
+
+  if (!profile) {
+    return (
+      <View style={styles.root}>
+        <BrandHeader title="Dating" showLogo={false} showCreate={false} />
+        <View style={styles.gateWrap}>
+          <View style={styles.gateCard}>
+            <Ionicons name="heart-circle" size={54} color={colors.rose} />
+            <Text style={styles.gateTitle}>18+ Verified Dating</Text>
+            <Text style={styles.gateDesc}>
+              Sign in or create an 18+ account to browse profiles by State & City, listen to 15s Voice Vibe Checks, and match safely.
+            </Text>
+            <GradientButton
+              title="Sign In / Create Account"
+              onPress={() => promptGuestAuth('unlock 18+ Dating')}
+              colors={gradients.dating}
+            />
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   if (isUnderage) {
     return (
@@ -130,6 +236,17 @@ export default function DatingScreen() {
     );
   }
 
+  const filteredProspects = prospects.filter((p) => {
+    if (!locationFilter.trim()) return true;
+    return formatLocation(p.location)
+      .toLowerCase()
+      .includes(locationFilter.trim().toLowerCase());
+  });
+
+  const activeMatches = matchRecords.filter((m) => !m.isExpired);
+  const expiredMatches = matchRecords.filter((m) => m.isExpired);
+  const topSwipeCard = filteredProspects[0];
+
   return (
     <View style={styles.root}>
       <BrandHeader title="Dating" showLogo={false} collapsible />
@@ -146,20 +263,33 @@ export default function DatingScreen() {
               >
                 <Ionicons
                   name={t === 'discover' ? 'flame' : t === 'interested' ? 'sparkles' : 'heart'}
-                  size={14}
+                  size={13}
                   color={active ? colors.white : colors.textMuted}
                 />
                 <Text style={[styles.tabText, active && { color: colors.white }]} numberOfLines={1}>
                   {t === 'discover'
-                    ? `Discover`
+                    ? 'Discover'
                     : t === 'interested'
                       ? `Likes (${interested.length})`
-                      : `Matches (${matches.length})`}
+                      : `Matches (${activeMatches.length})`}
                 </Text>
               </Pressable>
             );
           })}
         </View>
+
+        {tab === 'discover' && (
+          <Pressable
+            style={styles.setupBtn}
+            onPress={() => setViewMode((v) => (v === 'grid' ? 'swipe' : 'grid'))}
+          >
+            <Ionicons
+              name={viewMode === 'grid' ? 'albums-outline' : 'grid-outline'}
+              size={18}
+              color={colors.rose}
+            />
+          </Pressable>
+        )}
 
         <Pressable style={styles.setupBtn} onPress={() => router.push('/dating-setup')}>
           <Ionicons name="options-outline" size={18} color={colors.white} />
@@ -176,12 +306,23 @@ export default function DatingScreen() {
             value={locationFilter}
             onChangeText={setLocationFilter}
           />
-          {Boolean(locationFilter) && (
-            <Pressable onPress={() => setLocationFilter('')}>
-              <Ionicons name="close-circle" size={16} color={colors.textMuted} />
-            </Pressable>
+          {swipeCap < 9000 && (
+            <Text style={{ color: colors.amber, fontSize: 11, fontWeight: '800' }}>
+              {Math.max(0, swipeCap - swipesToday)}/{swipeCap} left
+            </Text>
           )}
         </View>
+      )}
+
+      {/* Admirer Teaser Banner on Discover */}
+      {tab === 'discover' && interested.length > 0 && (
+        <Pressable style={styles.admirerBanner} onPress={() => setTab('interested')}>
+          <Ionicons name="sparkles" size={16} color={colors.amber} />
+          <Text style={styles.admirerTxt}>
+            {interested.length} {interested.length === 1 ? 'person likes' : 'people like'} your profile — tap to match instantly!
+          </Text>
+          <Ionicons name="chevron-forward" size={15} color={colors.amber} />
+        </Pressable>
       )}
 
       {!hasLocation && (
@@ -200,13 +341,68 @@ export default function DatingScreen() {
             <SkeletonBox key={i} style={{ width: CARD_W, height: 240, borderRadius: 20 }} />
           ))}
         </View>
+      ) : tab === 'discover' && viewMode === 'swipe' ? (
+        <View style={{ flex: 1, padding: 16, paddingBottom: insets.bottom + 84 }}>
+          {topSwipeCard ? (
+            <Pressable style={styles.swipeDeckCard} onPress={() => openInspector(topSwipeCard)}>
+              <Image
+                source={{
+                  uri:
+                    topSwipeCard.datingPhotos?.[0] ||
+                    topSwipeCard.avatar ||
+                    undefined,
+                }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+              />
+              <LinearGradient
+                colors={['transparent', 'rgba(4,6,17,0.94)']}
+                style={styles.gridGrad}
+              />
+              <View style={styles.swipeDeckInfo}>
+                <Text style={{ color: colors.white, fontSize: 26, fontWeight: '900' }}>
+                  {topSwipeCard.fullName}
+                  {calculateAge(topSwipeCard.dob) ? `, ${calculateAge(topSwipeCard.dob)}` : ''}
+                </Text>
+                {Boolean(formatLocation(topSwipeCard.location)) && (
+                  <Text style={{ color: colors.textSecondary, fontSize: 13.5 }}>
+                    📍 {formatLocation(topSwipeCard.location)}
+                  </Text>
+                )}
+                {Boolean(topSwipeCard.datingGoals) && (
+                  <Text style={{ color: '#fda4af', fontSize: 12.5, fontWeight: '800' }}>
+                    {topSwipeCard.datingGoals}
+                  </Text>
+                )}
+                <View style={{ flexDirection: 'row', gap: 14, marginTop: 10 }}>
+                  <Pressable
+                    style={[styles.inspAction, { backgroundColor: 'rgba(15,23,42,0.92)', borderWidth: 1, borderColor: colors.rose }]}
+                    onPress={() => void handleAction(topSwipeCard, 'pass')}
+                  >
+                    <Ionicons name="close" size={24} color={colors.rose} />
+                    <Text style={{ color: colors.rose, fontWeight: '800', fontSize: 15 }}>Pass</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.inspAction, { backgroundColor: colors.rose }]}
+                    onPress={() => void handleAction(topSwipeCard, 'like')}
+                  >
+                    <Ionicons name="heart" size={24} color={colors.white} />
+                    <Text style={{ color: colors.white, fontWeight: '800', fontSize: 15 }}>Like</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </Pressable>
+          ) : (
+            <View style={styles.empty}>
+              <Ionicons name="heart-dislike-outline" size={48} color={colors.textDim} />
+              <Text style={styles.emptyTitle}>No more profiles in Deck</Text>
+              <GradientButton title="Refresh" onPress={() => void loadData()} colors={gradients.dating} />
+            </View>
+          )}
+        </View>
       ) : tab === 'discover' ? (
         <FlatList
-          data={prospects.filter((p) => {
-            if (p.datingIncognito) return false;
-            if (!locationFilter.trim()) return true;
-            return formatLocation(p.location).toLowerCase().includes(locationFilter.trim().toLowerCase());
-          })}
+          data={filteredProspects}
           numColumns={2}
           keyExtractor={(item) => item.uid}
           onScroll={onScroll}
@@ -228,10 +424,7 @@ export default function DatingScreen() {
             return (
               <Pressable
                 style={[styles.gridCard, { width: CARD_W }]}
-                onPress={() => {
-                  setPhotoIdx(0);
-                  setInspecting(item);
-                }}
+                onPress={() => openInspector(item)}
               >
                 {photos[0] ? (
                   <Image
@@ -316,10 +509,7 @@ export default function DatingScreen() {
           renderItem={({ item }) => (
             <Pressable
               style={styles.matchRow}
-              onPress={() => {
-                setPhotoIdx(0);
-                setInspecting(item);
-              }}
+              onPress={() => openInspector(item)}
             >
               <Avatar uri={item.avatar} name={item.fullName} size={50} borderColor={colors.amber} />
               <View style={{ flex: 1 }}>
@@ -329,7 +519,13 @@ export default function DatingScreen() {
                 </Text>
               </View>
               <Pressable
-                style={[styles.miniLike, { flex: 0, paddingHorizontal: 14 }]}
+                style={[styles.miniPass, { flex: 0, width: 36 }]}
+                onPress={() => void handleAction(item, 'pass')}
+              >
+                <Ionicons name="close" size={16} color={colors.rose} />
+              </Pressable>
+              <Pressable
+                style={[styles.miniLike, { flex: 0, paddingHorizontal: 13 }]}
                 onPress={() => void handleAction(item, 'like')}
               >
                 <Text style={{ color: colors.white, fontSize: 12, fontWeight: '800' }}>Match</Text>
@@ -346,22 +542,43 @@ export default function DatingScreen() {
         />
       ) : (
         <FlatList
-          data={matches}
-          keyExtractor={(m) => m.uid}
+          data={activeMatches}
+          keyExtractor={(m) => m.matchId}
           onScroll={onScroll}
           scrollEventThrottle={16}
           contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: insets.bottom + 84 }}
+          ListHeaderComponent={
+            expiredMatches.length > 0 ? (
+              <Pressable
+                style={styles.expiredBanner}
+                onPress={() => setExpiredDrawerOpen(true)}
+              >
+                <Ionicons name="time-outline" size={17} color={colors.amber} />
+                <Text style={{ flex: 1, color: colors.white, fontSize: 12.5, fontWeight: '800' }}>
+                  {expiredMatches.length} Expired Match{expiredMatches.length > 1 ? 'es' : ''} (48h timer) — Tap to reactivate
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.amber} />
+              </Pressable>
+            ) : undefined
+          }
           renderItem={({ item }) => (
-            <Pressable style={styles.matchRow} onPress={() => void handleMessageMatch(item)}>
-              <Avatar uri={item.avatar} name={item.fullName} size={50} borderColor={colors.rose} />
+            <Pressable
+              style={styles.matchRow}
+              onPress={() => void handleMessageMatch(item.partner)}
+            >
+              <Avatar uri={item.partner.avatar} name={item.partner.fullName} size={50} borderColor={colors.rose} />
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Text style={styles.matchName}>{item.fullName}</Text>
-                  {isVerifiedUser(item) && (
+                  <Text style={styles.matchName}>{item.partner.fullName}</Text>
+                  {isVerifiedUser(item.partner) && (
                     <Ionicons name="checkmark-circle" size={13} color={colors.cyan} />
                   )}
                 </View>
-                <Text style={styles.matchSub}>@{item.username} • Tap to message</Text>
+                <Text style={styles.matchSub}>
+                  {item.hasChatted
+                    ? `@${item.partner.username} • Tap to continue chat`
+                    : `⏳ ${item.hoursLeft}h left to say hi before match expires`}
+                </Text>
               </View>
               <Ionicons name="chatbubble" size={20} color={colors.rose} />
             </Pressable>
@@ -369,12 +586,90 @@ export default function DatingScreen() {
           ListEmptyComponent={
             <View style={styles.empty}>
               <Ionicons name="heart-outline" size={44} color={colors.textDim} />
-              <Text style={styles.emptyTitle}>No matches yet</Text>
+              <Text style={styles.emptyTitle}>No active matches yet</Text>
               <Text style={styles.emptySub}>Browse profiles and tap the heart to match!</Text>
             </View>
           }
         />
       )}
+
+      {/* Expired Matches Reactivation Drawer */}
+      <Modal
+        visible={expiredDrawerOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setExpiredDrawerOpen(false)}
+      >
+        <Pressable style={styles.matchBackdrop} onPress={() => setExpiredDrawerOpen(false)}>
+          <Pressable
+            style={[styles.matchModal, { maxHeight: '75%' }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text style={{ color: colors.white, fontSize: 18, fontWeight: '900' }}>
+              Expired Matches (48h Anti-Ghosting)
+            </Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: 'center' }}>
+              Reactivate a match in one tap to reset the 48-hour timer and send a first message!
+            </Text>
+            <ScrollView style={{ width: '100%' }} contentContainerStyle={{ gap: 8 }}>
+              {expiredMatches.map((m) => (
+                <View key={m.matchId} style={styles.matchRow}>
+                  <Avatar uri={m.partner.avatar} name={m.partner.fullName} size={42} />
+                  <Text style={[styles.matchName, { flex: 1 }]} numberOfLines={1}>
+                    {m.partner.fullName}
+                  </Text>
+                  <Pressable
+                    style={[styles.miniLike, { flex: 0, paddingHorizontal: 12 }]}
+                    onPress={async () => {
+                      await reactivateExpiredMatch(m.matchId);
+                      setMatchRecords((prev) =>
+                        prev.map((x) =>
+                          x.matchId === m.matchId ? { ...x, isExpired: false, hoursLeft: 48 } : x
+                        )
+                      );
+                      showToast(`Reactivated match with ${m.partner.fullName}!`, 'success');
+                      if (expiredMatches.length <= 1) setExpiredDrawerOpen(false);
+                    }}
+                  >
+                    <Text style={{ color: colors.white, fontSize: 11.5, fontWeight: '800' }}>
+                      Reactivate
+                    </Text>
+                  </Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* One-Time Persisted 18+ Safety Guidelines Sheet */}
+      <Modal visible={safetyModalOpen} transparent animationType="fade">
+        <View style={styles.matchBackdrop}>
+          <View style={styles.matchModal}>
+            <Ionicons name="shield-checkmark" size={38} color={colors.rose} />
+            <Text style={{ color: colors.white, fontSize: 19, fontWeight: '900', textAlign: 'center' }}>
+              Rhockstar Dating Safety Pledge
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 20 }}>
+              • Always meet in busy public venues for first dates and share your plans with a friend.{'\n'}
+              • Never send money, crypto, or verification codes to matches.{'\n'}
+              • Treat members with respect — use Block & Report anytime.
+            </Text>
+            <GradientButton
+              title="I Understand — Enter Dating"
+              colors={gradients.dating}
+              style={{ width: '100%' }}
+              onPress={async () => {
+                setSafetyModalOpen(false);
+                if (profile) {
+                  setProfile({ ...profile, datingSafetyAccepted: true });
+                  await updateUserProfile(profile.uid, { datingSafetyAccepted: true }, profile);
+                }
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
 
       {/* Fullscreen Profile Inspector */}
       <Modal
@@ -406,7 +701,6 @@ export default function DatingScreen() {
                         text: 'Block User',
                         style: 'destructive',
                         onPress: async () => {
-                          if (!profile) return;
                           await blockUser(profile.uid, inspecting.uid);
                           setProfile({
                             ...profile,
@@ -478,6 +772,24 @@ export default function DatingScreen() {
                     <Text style={styles.goalText}>{inspecting.datingGoals}</Text>
                   </View>
                 )}
+
+                {sharedCircles.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ color: colors.emerald, fontSize: 12, fontWeight: '800' }}>
+                      🤝 Shared Communities ({sharedCircles.length})
+                    </Text>
+                    <View style={styles.chips}>
+                      {sharedCircles.map((c) => (
+                        <View key={c} style={[styles.chip, { borderColor: 'rgba(16,185,129,0.4)' }]}>
+                          <Text style={{ color: colors.emerald, fontSize: 12, fontWeight: '700' }}>
+                            # {c}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
                 {Boolean(inspecting.bio) && <Text style={styles.inspBio}>{inspecting.bio}</Text>}
                 {inspecting.datingPrompts && inspecting.datingPrompts.length > 0 && (
                   <View style={{ gap: 8 }}>
@@ -534,7 +846,9 @@ export default function DatingScreen() {
             <View style={styles.matchModal}>
               <Ionicons name="heart" size={44} color={colors.rose} />
               <Text style={styles.matchTitle}>It&apos;s a Match!</Text>
-              <Text style={styles.matchDesc}>You and {matchBanner.fullName} liked each other.</Text>
+              <Text style={styles.matchDesc}>
+                You and {matchBanner.fullName} liked each other. Say hi within 48 hours!
+              </Text>
               <GradientButton
                 title="Send a Message"
                 onPress={() => void handleMessageMatch(matchBanner)}
@@ -549,7 +863,7 @@ export default function DatingScreen() {
         )}
       </Modal>
 
-      {profile && reportTarget && (
+      {reportTarget && (
         <ReportModal
           visible={Boolean(reportTarget)}
           onClose={() => setReportTarget(null)}
@@ -557,6 +871,7 @@ export default function DatingScreen() {
           targetType="dating_profile"
           reporterId={profile.uid}
           targetLabel={reportTarget.fullName}
+          targetUserId={reportTarget.uid}
         />
       )}
     </View>
@@ -578,12 +893,36 @@ const styles = StyleSheet.create({
   gateIcon: { width: 68, height: 68, borderRadius: 22, backgroundColor: colors.roseSoft, alignItems: 'center', justifyContent: 'center' },
   gateTitle: { color: colors.white, fontSize: 22, fontWeight: '900', textAlign: 'center' },
   gateDesc: { color: colors.textMuted, fontSize: 14, lineHeight: 21, textAlign: 'center' },
-  topControls: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  topControls: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
   tabs: { flex: 1, flexDirection: 'row', backgroundColor: colors.surface, borderRadius: 14, padding: 4, borderWidth: 1, borderColor: colors.border, gap: 4 },
-  tabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 9, borderRadius: 10 },
+  tabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 9, borderRadius: 10 },
   tabBtnActive: { backgroundColor: colors.rose },
-  tabText: { color: colors.textMuted, fontSize: 12.5, fontWeight: '700' },
-  setupBtn: { width: 42, height: 42, borderRadius: 13, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  tabText: { color: colors.textMuted, fontSize: 11.5, fontWeight: '700' },
+  setupBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  admirerBanner: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: colors.amberSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(245,158,11,0.45)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  admirerTxt: { flex: 1, color: colors.white, fontSize: 12, fontWeight: '800' },
+  expiredBanner: {
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: colors.amberSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(245,158,11,0.45)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
   locBanner: {
     marginHorizontal: 14,
     marginBottom: 8,
@@ -597,6 +936,16 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   locText: { flex: 1, color: '#fde68a', fontSize: 12, fontWeight: '700' },
+  swipeDeckCard: {
+    flex: 1,
+    borderRadius: 26,
+    overflow: 'hidden',
+    backgroundColor: colors.card,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+    justifyContent: 'flex-end',
+  },
+  swipeDeckInfo: { padding: 20, gap: 5 },
   gridList: { paddingHorizontal: 14, gap: 10 },
   gridCard: {
     height: 248,
@@ -647,9 +996,9 @@ const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 36, gap: 8 },
   emptyTitle: { color: colors.white, fontSize: 18, fontWeight: '800' },
   emptySub: { color: colors.textMuted, fontSize: 13.5, textAlign: 'center' },
-  matchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-  matchName: { color: colors.white, fontSize: 15.5, fontWeight: '700' },
-  matchSub: { color: colors.textMuted, fontSize: 12.5, marginTop: 2 },
+  matchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, borderRadius: 18, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+  matchName: { color: colors.white, fontSize: 15, fontWeight: '700' },
+  matchSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
   inspectorRoot: { flex: 1, backgroundColor: colors.bg },
   inspectorHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   inspectorTitle: { color: colors.white, fontSize: 17, fontWeight: '800', flex: 1, marginRight: 10 },
@@ -670,8 +1019,8 @@ const styles = StyleSheet.create({
   inspFooter: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', gap: 12, paddingHorizontal: 16, paddingTop: 12, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   inspAction: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, borderRadius: 16 },
   inspActionText: { fontSize: 15, fontWeight: '800' },
-  matchBackdrop: { flex: 1, backgroundColor: 'rgba(2,6,23,0.82)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  matchModal: { width: '100%', backgroundColor: colors.surface, borderRadius: 24, padding: 24, alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(244,63,94,0.4)' },
+  matchBackdrop: { flex: 1, backgroundColor: 'rgba(2,6,23,0.84)', alignItems: 'center', justifyContent: 'center', padding: 22 },
+  matchModal: { width: '100%', backgroundColor: colors.surface, borderRadius: 24, padding: 22, alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(244,63,94,0.4)' },
   matchTitle: { color: colors.white, fontSize: 26, fontWeight: '900' },
   matchDesc: { color: colors.textSecondary, fontSize: 14, textAlign: 'center' },
   locFilterWrap: {

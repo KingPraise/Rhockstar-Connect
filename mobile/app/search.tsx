@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,14 +14,22 @@ import { router } from 'expo-router';
 import {
   fetchAllUsers,
   fetchJobs,
+  fetchUserConnections,
+  getOrCreateChat,
+  sendConnectionRequest,
   subscribeToFeed,
   type JobListing,
   type Post,
 } from '../src/lib/services';
+import { isVerifiedUser } from '../src/lib/age';
 import { useAuthStore, type UserProfile } from '../src/store/useAuthStore';
 import { Avatar } from '../src/components/Avatar';
+import { promptGuestAuth } from '../src/components/AuthRequiredModal';
 import { PostCard } from '../src/components/PostCard';
+import { showToast } from '../src/components/ToastBanner';
 import { colors } from '../src/theme/colors';
+
+const QUICK_CHIPS = ['Engineer', 'Designer', 'Founder', 'Lagos', 'Remote', 'Marketing'];
 
 export default function SearchScreen() {
   const insets = useSafeAreaInsets();
@@ -30,13 +39,28 @@ export default function SearchScreen() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [jobs, setJobs] = useState<JobListing[]>([]);
+  const [connectedSet, setConnectedSet] = useState<Set<string>>(new Set());
+  const [pendingSet, setPendingSet] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     void fetchAllUsers().then(setUsers);
     void fetchJobs().then(setJobs);
+    if (profile?.uid) {
+      void fetchUserConnections(profile.uid).then((list) => {
+        const c = new Set<string>();
+        const p = new Set<string>();
+        list.forEach((rec) => {
+          const other = rec.fromUserId === profile.uid ? rec.toUserId : rec.fromUserId;
+          if (rec.status === 'accepted') c.add(other);
+          else if (rec.status === 'pending') p.add(other);
+        });
+        setConnectedSet(c);
+        setPendingSet(p);
+      });
+    }
     const unsub = subscribeToFeed(60, setPosts);
     return () => unsub();
-  }, []);
+  }, [profile?.uid]);
 
   const blocked = useMemo(() => new Set(profile?.blockedUsers || []), [profile?.blockedUsers]);
   const q = query.trim().toLowerCase();
@@ -44,7 +68,7 @@ export default function SearchScreen() {
   const peopleResults = useMemo(
     () =>
       users
-        .filter((u) => u.uid !== profile?.uid && !blocked.has(u.uid))
+        .filter((u) => u.uid !== profile?.uid && !blocked.has(u.uid) && !u.isBanned)
         .filter(
           (u) =>
             !q ||
@@ -111,12 +135,26 @@ export default function SearchScreen() {
         </View>
       </View>
 
+      {!query && (
+        <View style={styles.quickWrap}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingHorizontal: 12 }}>
+            {QUICK_CHIPS.map((c) => (
+              <Pressable key={c} style={styles.quickChip} onPress={() => setQuery(c)}>
+                <Text style={styles.quickTxt}>#{c}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+
       <View style={styles.tabs}>
-        {([
-          { id: 'people', label: `People (${peopleResults.length})` },
-          { id: 'posts', label: `Posts (${postResults.length})` },
-          { id: 'jobs', label: `Jobs (${jobResults.length})` },
-        ] as const).map((t) => {
+        {(
+          [
+            { id: 'people', label: `People (${peopleResults.length})` },
+            { id: 'posts', label: `Posts (${postResults.length})` },
+            { id: 'jobs', label: `Jobs (${jobResults.length})` },
+          ] as const
+        ).map((t) => {
           const active = tab === t.id;
           return (
             <Pressable
@@ -137,24 +175,68 @@ export default function SearchScreen() {
           data={peopleResults}
           keyExtractor={(u) => u.uid}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => (
-            <Pressable
-              style={styles.personRow}
-              onPress={() => router.push(`/user/${item.uid}`)}
-            >
-              <Avatar uri={item.avatar} name={item.fullName} size={46} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {item.fullName}
-                </Text>
-                <Text style={styles.sub} numberOfLines={1}>
-                  @{item.username}
-                  {item.headline ? ` • ${item.headline}` : ''}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
-            </Pressable>
-          )}
+          renderItem={({ item }) => {
+            const isConn = connectedSet.has(item.uid);
+            const isPend = pendingSet.has(item.uid);
+            return (
+              <Pressable
+                style={styles.personRow}
+                onPress={() => router.push(`/user/${item.uid}`)}
+              >
+                <Avatar uri={item.avatar} name={item.fullName} size={46} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Text style={styles.name} numberOfLines={1}>{item.fullName}</Text>
+                    {isVerifiedUser(item) && (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={13}
+                        color={item.subscriptionTier === 'elite' ? colors.amber : colors.cyan}
+                      />
+                    )}
+                  </View>
+                  <Text style={styles.sub} numberOfLines={1}>
+                    @{item.username}
+                    {item.headline ? ` • ${item.headline}` : ''}
+                  </Text>
+                </View>
+
+                <Pressable
+                  style={styles.msgBtn}
+                  onPress={async () => {
+                    if (!profile) {
+                      promptGuestAuth('message members');
+                      return;
+                    }
+                    const chat = await getOrCreateChat(profile.uid, item.uid);
+                    router.push(`/chat/${chat.id}`);
+                  }}
+                >
+                  <Ionicons name="chatbubble-outline" size={15} color={colors.cyan} />
+                </Pressable>
+
+                {!isConn && (
+                  <Pressable
+                    style={[styles.connBtn, isPend && { backgroundColor: colors.emeraldSoft }]}
+                    disabled={isPend}
+                    onPress={async () => {
+                      if (!profile) {
+                        promptGuestAuth('connect with members');
+                        return;
+                      }
+                      setPendingSet((prev) => new Set(prev).add(item.uid));
+                      await sendConnectionRequest(profile, item.uid);
+                      showToast('Connection request sent!', 'success');
+                    }}
+                  >
+                    <Text style={[styles.connTxt, isPend && { color: colors.emerald }]}>
+                      {isPend ? 'Sent' : 'Connect'}
+                    </Text>
+                  </Pressable>
+                )}
+              </Pressable>
+            );
+          }}
           ListEmptyComponent={
             <Text style={styles.empty}>No matching members found.</Text>
           }
@@ -181,15 +263,13 @@ export default function SearchScreen() {
           renderItem={({ item }) => (
             <Pressable
               style={styles.personRow}
-              onPress={() => router.push('/(tabs)/jobs')}
+              onPress={() => router.push(`/(tabs)/jobs?jobId=${item.id}` as never)}
             >
               <View style={styles.jobIcon}>
                 <Ionicons name="briefcase" size={20} color={colors.cyan} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {item.title}
-                </Text>
+                <Text style={styles.name} numberOfLines={1}>{item.title}</Text>
                 <Text style={styles.sub} numberOfLines={1}>
                   {item.company} • {item.location} • {item.type}
                 </Text>
@@ -232,6 +312,21 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   input: { flex: 1, color: colors.white, fontSize: 14.5 },
+  quickWrap: {
+    paddingVertical: 8,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  quickChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  quickTxt: { color: colors.brandBright, fontSize: 12, fontWeight: '700' },
   tabs: {
     flexDirection: 'row',
     backgroundColor: colors.surface,
@@ -253,22 +348,37 @@ const styles = StyleSheet.create({
   personRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 13,
+    gap: 10,
+    padding: 12,
     borderRadius: 16,
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,
   },
   jobIcon: {
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
     borderRadius: 12,
     backgroundColor: colors.cyanSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { color: colors.white, fontSize: 15, fontWeight: '700' },
-  sub: { color: colors.textMuted, fontSize: 12.5, marginTop: 2 },
+  name: { color: colors.white, fontSize: 14.5, fontWeight: '700', flexShrink: 1 },
+  sub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  msgBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: colors.cyanSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  connBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: colors.brand,
+  },
+  connTxt: { color: colors.white, fontSize: 12, fontWeight: '800' },
   empty: { color: colors.textMuted, textAlign: 'center', marginTop: 48, fontSize: 14 },
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -13,7 +13,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { registerUser } from '../../src/lib/auth';
@@ -30,6 +30,7 @@ import { colors } from '../../src/theme/colors';
 
 export default function RegisterScreen() {
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ ref?: string; code?: string; referral?: string }>();
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -40,13 +41,22 @@ export default function RegisterScreen() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [referralCode, setReferralCode] = useState('');
+  const [agreedTerms, setAgreedTerms] = useState(false);
   const [showPass, setShowPass] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    const prefill = params.ref || params.code || params.referral;
+    if (typeof prefill === 'string' && prefill.trim()) {
+      setReferralCode(prefill.trim().toLowerCase());
+    }
+  }, [params.ref, params.code, params.referral]);
+
   const allRulesPassed = checkPasswordRules(password).every((r) => r.passed);
   const passwordsMatch = password.length > 0 && password === confirmPassword;
+  const isDuplicateEmailErr = /already exists|email-already-in-use|already registered/i.test(error);
   const canSubmit =
     fullName.trim().length >= 2 &&
     username.trim().length >= 3 &&
@@ -54,6 +64,7 @@ export default function RegisterScreen() {
     dobSelected &&
     allRulesPassed &&
     passwordsMatch &&
+    agreedTerms &&
     !loading;
 
   const handleRegister = async () => {
@@ -118,9 +129,27 @@ export default function RegisterScreen() {
 
           <Animated.View entering={FadeInDown.delay(120).duration(360)} style={styles.card}>
             {Boolean(error) && (
-              <View style={styles.errorBox}>
-                <Ionicons name="alert-circle" size={18} color={colors.rose} />
-                <Text style={styles.errorText}>{error}</Text>
+              <View style={[styles.errorBox, { flexDirection: 'column', alignItems: 'flex-start' }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="alert-circle" size={18} color={colors.rose} />
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+                {isDuplicateEmailErr && (
+                  <Pressable
+                    onPress={() => router.replace('/(auth)/login')}
+                    style={{
+                      marginTop: 6,
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      borderRadius: 9,
+                      backgroundColor: colors.brand,
+                    }}
+                  >
+                    <Text style={{ color: colors.white, fontSize: 12.5, fontWeight: '800' }}>
+                      Log In to your Account →
+                    </Text>
+                  </Pressable>
+                )}
               </View>
             )}
 
@@ -306,6 +335,35 @@ export default function RegisterScreen() {
                 />
               </View>
             </View>
+
+            {/* Mandatory Terms & Privacy Agreement */}
+            <Pressable
+              style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 2 }}
+              onPress={() => setAgreedTerms(!agreedTerms)}
+            >
+              <Ionicons
+                name={agreedTerms ? 'checkbox' : 'square-outline'}
+                size={20}
+                color={agreedTerms ? colors.brandBright : colors.textDim}
+              />
+              <Text style={{ flex: 1, color: colors.textMuted, fontSize: 12.5, lineHeight: 18 }}>
+                I confirm I am 18+ and agree to the{' '}
+                <Text
+                  style={{ color: colors.brandBright, fontWeight: '800' }}
+                  onPress={() => router.push('/terms')}
+                >
+                  Terms of Service
+                </Text>{' '}
+                and{' '}
+                <Text
+                  style={{ color: colors.brandBright, fontWeight: '800' }}
+                  onPress={() => router.push('/privacy')}
+                >
+                  Privacy Policy
+                </Text>
+                .
+              </Text>
+            </Pressable>
 
             <GradientButton
               title="Create Account"

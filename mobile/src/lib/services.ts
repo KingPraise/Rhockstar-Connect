@@ -18,8 +18,11 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from './firebase';
+import * as ImageManipulator from 'expo-image-manipulator';
 import { dispatchPushNotification, uploadMediaToCloudinary } from './api';
 import { awardUserXP } from './gamification';
+import { checkContentSafety, logFlaggedContent } from './moderation';
+import { sanitizeText, sanitizeUrl } from './sanitizer';
 import { toMillis } from './age';
 import type { UserProfile } from '../store/useAuthStore';
 
@@ -100,6 +103,9 @@ export interface JobListing {
   title: string;
   company: string;
   companyId?: string;
+  employerId?: string;
+  department?: string;
+  isFeatured?: boolean;
   location: string;
   type: 'Full-time' | 'Part-time' | 'Contract' | 'Remote' | 'Internship';
   salary: string;
@@ -186,10 +192,18 @@ export interface Community {
   description?: string;
   category?: string;
   image?: string;
+  icon?: string;
+  accessType?: 'public' | 'private' | 'locked';
+  creatorId?: string;
+  createdBy?: string;
+  admins?: string[];
+  joinRequests?: string[];
   members?: string[];
   membersCount?: number;
+  memberCount?: number;
   lastMessage?: string;
   lastMessageTime?: unknown;
+  lastSenderId?: string;
 }
 
 export interface AppNotification {
@@ -292,13 +306,150 @@ export async function fetchUserById(uid: string): Promise<UserProfile | null> {
   }
 }
 
-export async function updateUserProfile(uid: string, updates: Partial<UserProfile>) {
+const RESERVED_USERNAMES = new Set([
+  'admin',
+  'administrator',
+  'support',
+  'rhockstar',
+  'rhockstarconnect',
+  'api',
+  'login',
+  'register',
+  'welcome',
+  'feed',
+  'settings',
+  'premium',
+  'jobs',
+  'dating',
+  'messages',
+  'notifications',
+  'network',
+  'search',
+  'privacy',
+  'terms',
+]);
+
+function calculateAgeFromIso(dobIso: string): number {
+  const birth = new Date(dobIso);
+  if (Number.isNaN(birth.getTime())) return 18;
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+    age -= 1;
+  }
+  return age;
+}
+
+export async function updateUserProfile(
+  uid: string,
+  updates: Partial<UserProfile>,
+  previousProfile?: UserProfile | null
+): Promise<{ success: boolean; error?: string }> {
   try {
-    await updateDoc(doc(db, 'users', uid), updates as Record<string, unknown>);
+    // 1. Strict 18+ DOB enforcement
+    if (updates.dob) {
+      const age = calculateAgeFromIso(updates.dob);
+      if (age < 18) {
+        return {
+          success: false,
+          error: 'You must be at least 18 years old to hold a Rhockstar Connect account.',
+        };
+      }
+    }
+
+    const payload: Record<string, unknown> = { ...updates };
+
+    // 2. Safe username validation, uniqueness check, and audit_logs recording (AGENTS.md)
+    if (updates.username !== undefined) {
+      const clean = updates.username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+      const prevClean = (previousProfile?.username || '').trim().toLowerCase();
+
+      if (!prevClean || clean !== prevClean) {
+        if (clean.length < 3 || clean.length > 30) {
+          return { success: false, error: 'Username must be between 3 and 30 characters.' };
+        }
+        if (RESERVED_USERNAMES.has(clean)) {
+          return { success: false, error: `@${clean} is a reserved platform handle.` };
+        }
+        const existingSnap = await getDocs(
+          query(collection(db, 'users'), where('username', '==', clean), limit(2))
+        );
+        const takenByOther = existingSnap.docs.some((d) => d.id !== uid);
+        if (takenByOther) {
+          return { success: false, error: `@${clean} is already taken. Try another username.` };
+        }
+        payload.username = clean;
+        payload.referralCode = clean;
+
+        void addDoc(collection(db, 'audit_logs'), {
+          userId: uid,
+          type: 'username_changed',
+          previousUsername: prevClean || null,
+          newUsername: clean,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      } else {
+        // Never unnecessarily re-submit unchanged username
+        delete payload.username;
+      }
+    }
+
+    await updateDoc(doc(db, 'users', uid), payload);
+
+    // 3. Background author metadata cascade to user's own posts & jobs (never bundled with notifications)
+    const nameChanged =
+      updates.fullName && previousProfile && updates.fullName !== previousProfile.fullName;
+    const avatarChanged =
+      updates.avatar && previousProfile && updates.avatar !== previousProfile.avatar;
+    const handleChanged =
+      typeof payload.username === 'string' &&
+      previousProfile &&
+      payload.username !== previousProfile.username;
+
+    if (nameChanged || avatarChanged || handleChanged) {
+      const nextName = updates.fullName || previousProfile?.fullName || 'Member';
+      const nextHandle = (payload.username as string) || previousProfile?.username || '';
+      const nextAvatar = updates.avatar || previousProfile?.avatar || '';
+
+      void getDocs(query(collection(db, 'posts'), where('userId', '==', uid), limit(50)))
+        .then((snap) => {
+          snap.docs.forEach((d) => {
+            void updateDoc(d.ref, {
+              'user.name': nextName,
+              'user.handle': nextHandle,
+              'user.avatar': nextAvatar,
+            }).catch(() => {});
+          });
+        })
+        .catch(() => {});
+
+      if (previousProfile?.accountType === 'employer') {
+        void getDocs(query(collection(db, 'jobs'), where('employerId', '==', uid), limit(40)))
+          .then((snap) => {
+            snap.docs.forEach((d) => {
+              void updateDoc(d.ref, {
+                company: nextName,
+                ...(nextAvatar ? { logo: nextAvatar } : {}),
+              }).catch(() => {});
+            });
+          })
+          .catch(() => {});
+      }
+    }
+
     return { success: true };
   } catch (err) {
     return { success: false, error: (err as Error).message };
   }
+}
+
+export async function becomeEmployerAccount(uid: string, companyHeadline?: string) {
+  await updateDoc(doc(db, 'users', uid), {
+    accountType: 'employer',
+    isProfessional: true,
+    ...(companyHeadline ? { headline: companyHeadline.trim() } : {}),
+  });
 }
 
 // -------------------- POSTS & FEED --------------------
@@ -352,6 +503,23 @@ export async function createNativePost(params: {
   poll?: PollData | null;
 }): Promise<{ success: boolean; postId?: string; error?: string }> {
   try {
+    const cleanContent = sanitizeText(params.content, 60000);
+    const safety = checkContentSafety(cleanContent);
+    if (!safety.isSafe) {
+      void logFlaggedContent({
+        authorId: params.profile.uid,
+        authorName: params.profile.fullName || params.profile.username,
+        contentType: 'post',
+        contentSnippet: cleanContent,
+        severity: 'severe',
+        reason: safety.flaggedReason || 'Blocked by automated safety policy',
+      });
+      return {
+        success: false,
+        error: `Post blocked by safety filter: ${safety.flaggedReason || 'Prohibited content'}`,
+      };
+    }
+
     let images: string[] = [];
     let imageUrl: string | null = null;
     let videoUrl: string | null = null;
@@ -359,9 +527,19 @@ export async function createNativePost(params: {
 
     if (params.imageUris && params.imageUris.length > 0) {
       images = await Promise.all(
-        params.imageUris.slice(0, 4).map((uri) =>
-          uploadMediaToCloudinary(uri, 'posts', 'image')
-        )
+        params.imageUris.slice(0, 4).map(async (uri) => {
+          try {
+            return await uploadMediaToCloudinary(uri, 'posts', 'image');
+          } catch {
+            // Automatic compressed JPEG fallback on large image / slow network timeout
+            const compressed = await ImageManipulator.manipulateAsync(
+              uri,
+              [{ resize: { width: 1200 } }],
+              { compress: 0.75, format: ImageManipulator.SaveFormat.JPEG }
+            );
+            return await uploadMediaToCloudinary(compressed.uri, 'posts', 'image');
+          }
+        })
       );
       imageUrl = images[0] || null;
     }
@@ -389,7 +567,7 @@ export async function createNativePost(params: {
         avatar: params.profile.avatar || '',
         subscriptionTier: params.profile.subscriptionTier || 'free',
       },
-      content: params.content.trim(),
+      content: cleanContent,
       ...(imageUrl ? { imageUrl, images } : {}),
       ...(videoUrl ? { videoUrl } : {}),
       ...(documentUrl
@@ -401,6 +579,18 @@ export async function createNativePost(params: {
       commentsCount: 0,
       comments: [],
     });
+
+    if (safety.severity === 'ambiguous' && safety.flaggedReason) {
+      void logFlaggedContent({
+        authorId: params.profile.uid,
+        authorName: params.profile.fullName || params.profile.username,
+        contentType: 'post',
+        targetId: postRef.id,
+        contentSnippet: cleanContent,
+        severity: 'ambiguous',
+        reason: safety.flaggedReason,
+      });
+    }
 
     // Notify @mentioned users in background (non-blocking)
     const mentionMatches = Array.from(
@@ -490,8 +680,32 @@ export async function addCommentToPost(
   text: string,
   replyToId?: string
 ) {
-  const trimmed = text.trim();
+  const trimmed = sanitizeText(text, 1000);
   if (!trimmed) return { success: false };
+  const safety = checkContentSafety(trimmed);
+  if (!safety.isSafe) {
+    void logFlaggedContent({
+      authorId: currentUser.uid,
+      authorName: currentUser.fullName || currentUser.username,
+      contentType: 'comment',
+      targetId: post.id,
+      contentSnippet: trimmed,
+      severity: 'severe',
+      reason: safety.flaggedReason || 'Blocked comment',
+    });
+    throw new Error(safety.flaggedReason || 'Comment blocked by safety filter.');
+  }
+  if (safety.severity === 'ambiguous' && safety.flaggedReason) {
+    void logFlaggedContent({
+      authorId: currentUser.uid,
+      authorName: currentUser.fullName || currentUser.username,
+      contentType: 'comment',
+      targetId: post.id,
+      contentSnippet: trimmed,
+      severity: 'ambiguous',
+      reason: safety.flaggedReason,
+    });
+  }
   const comment: PostComment = {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     userId: currentUser.uid,
@@ -531,6 +745,70 @@ export async function addCommentToPost(
       body: `${currentUser.fullName}: ${trimmed.slice(0, 80)}`,
       icon: currentUser.avatar || undefined,
       url: `/feed?postId=${post.id}#post-${post.id}`,
+    });
+  }
+
+  // Notify parent comment author on reply
+  const notifiedIds = new Set<string>([currentUser.uid, post.userId]);
+  if (replyToId) {
+    const parent = (post.comments || []).find((c) => c.id === replyToId);
+    if (parent && parent.userId && !notifiedIds.has(parent.userId)) {
+      notifiedIds.add(parent.userId);
+      void createNotification({
+        userId: parent.userId,
+        type: 'comment',
+        title: 'New Reply to Your Comment',
+        message: `${currentUser.fullName} replied: "${trimmed.slice(0, 60)}"`,
+        targetId: post.id,
+        link: `/feed?postId=${post.id}#comment-${comment.id}`,
+        senderId: currentUser.uid,
+        senderName: currentUser.fullName,
+        senderAvatar: currentUser.avatar || '',
+      });
+      void dispatchPushNotification({
+        userId: parent.userId,
+        title: 'New Reply',
+        body: `${currentUser.fullName} replied: ${trimmed.slice(0, 80)}`,
+        icon: currentUser.avatar || undefined,
+        url: `/feed?postId=${post.id}#comment-${comment.id}`,
+      });
+    }
+  }
+
+  // Notify @mentioned users in comment
+  const commentMentions = Array.from(
+    new Set((trimmed.match(/@([a-zA-Z0-9_]+)/g) || []).map((m) => m.slice(1).toLowerCase()))
+  );
+  if (commentMentions.length > 0) {
+    void fetchAllUsers().then((all) => {
+      all
+        .filter(
+          (u) =>
+            u.username &&
+            commentMentions.includes(u.username.toLowerCase()) &&
+            !notifiedIds.has(u.uid)
+        )
+        .slice(0, 5)
+        .forEach((target) => {
+          void createNotification({
+            userId: target.uid,
+            type: 'mention',
+            title: 'Mentioned in a Comment',
+            message: `${currentUser.fullName} mentioned you: "${trimmed.slice(0, 60)}"`,
+            targetId: post.id,
+            link: `/feed?postId=${post.id}#comment-${comment.id}`,
+            senderId: currentUser.uid,
+            senderName: currentUser.fullName,
+            senderAvatar: currentUser.avatar || '',
+          });
+          void dispatchPushNotification({
+            userId: target.uid,
+            title: 'You were mentioned',
+            body: `${currentUser.fullName} mentioned you in a comment.`,
+            icon: currentUser.avatar || undefined,
+            url: `/feed?postId=${post.id}#comment-${comment.id}`,
+          });
+        });
     });
   }
   return { success: true, comment };
@@ -588,10 +866,43 @@ export async function deleteCommentOnPost(postId: string, commentId: string) {
   });
 }
 
-export async function trackProfileView(targetUid: string, viewerUid: string) {
+export async function toggleCommentVisibility(
+  postId: string,
+  commentId: string,
+  hidden: boolean
+) {
+  const ref = doc(db, 'posts', postId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const list = (snap.data().comments || []) as PostComment[];
+  const next = list.map((c) => (c.id === commentId ? { ...c, isHidden: hidden } : c));
+  await updateDoc(ref, { comments: next });
+}
+
+export async function trackProfileView(
+  targetUid: string,
+  viewerUid: string,
+  viewerProfile?: UserProfile | null
+) {
   if (!targetUid || !viewerUid || targetUid === viewerUid) return;
   try {
     await updateDoc(doc(db, 'users', targetUid), { profileViews: increment(1) });
+    if (viewerProfile) {
+      await setDoc(
+        doc(db, 'profile_views', `${targetUid}_${viewerUid}`),
+        {
+          targetUid,
+          viewerUid,
+          viewerName: viewerProfile.fullName || viewerProfile.username,
+          viewerUsername: viewerProfile.username || '',
+          viewerAvatar: viewerProfile.avatar || '',
+          viewerHeadline: viewerProfile.headline || '',
+          viewerTier: viewerProfile.subscriptionTier || 'free',
+          viewedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
   } catch {
     // non-fatal
   }
@@ -674,9 +985,9 @@ export async function fetchPostsByIds(postIds: string[]): Promise<Post[]> {
 
 // -------------------- JOBS --------------------
 
-export async function fetchJobs(): Promise<JobListing[]> {
+export async function fetchJobs(maxCount = 80): Promise<JobListing[]> {
   try {
-    const q = query(collection(db, 'jobs'), orderBy('postedAt', 'desc'), limit(60));
+    const q = query(collection(db, 'jobs'), orderBy('postedAt', 'desc'), limit(maxCount));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobListing);
   } catch {
@@ -684,6 +995,100 @@ export async function fetchJobs(): Promise<JobListing[]> {
     if (!snap) return [];
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobListing);
   }
+}
+
+export interface ParsedJobDraft {
+  title: string;
+  company?: string;
+  location: string;
+  type: JobListing['type'];
+  department?: string;
+  salary: string;
+  description: string;
+}
+
+export function parseSmartJobListings(rawText: string, fallbackCompany = 'Hiring Company'): ParsedJobDraft[] {
+  const trimmed = rawText.trim();
+  if (!trimmed) return [];
+
+  if (trimmed.startsWith('[')) {
+    try {
+      const arr = JSON.parse(trimmed);
+      if (Array.isArray(arr)) {
+        return arr
+          .filter((x) => x && x.title)
+          .map((x) => ({
+            title: String(x.title).trim(),
+            company: x.company ? String(x.company).trim() : fallbackCompany,
+            location: String(x.location || 'Remote').trim(),
+            type: (['Full-time', 'Part-time', 'Contract', 'Remote', 'Internship'].includes(x.type)
+              ? x.type
+              : 'Full-time') as JobListing['type'],
+            department: x.department ? String(x.department).trim() : undefined,
+            salary: String(x.salary || 'Competitive').trim(),
+            description: String(x.description || x.title).trim(),
+          }));
+      }
+    } catch {
+      // fall through to smart text parser
+    }
+  }
+
+  // Pipe-delimited lines fallback
+  if (trimmed.includes('|')) {
+    const piped = trimmed
+      .split('\n')
+      .map((l) => l.split('|').map((s) => s.trim()))
+      .filter((p) => p[0] && p[1])
+      .map((p) => ({
+        title: p[0],
+        company: fallbackCompany,
+        location: p[1],
+        type: (/remote/i.test(p[1]) ? 'Remote' : 'Full-time') as JobListing['type'],
+        salary: p[2] || 'Competitive',
+        description: p[3] || p[0],
+      }));
+    if (piped.length > 0) return piped;
+  }
+
+  // Unstructured text blocks separated by --- or ###
+  const blocks = trimmed.split(/\n\s*(?:---+|\*\*\*+|===+)\s*\n/).filter((b) => b.trim());
+  return blocks.map((block) => {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    const findField = (re: RegExp) => {
+      const line = lines.find((l) => re.test(l));
+      return line ? line.replace(re, '').trim() : '';
+    };
+    const title =
+      findField(/^(?:job\s*title|title|role|position)\s*[:\-]\s*/i) ||
+      lines[0]?.replace(/^#+\s*/, '') ||
+      'Open Role';
+    const location =
+      findField(/^(?:location|city|where)\s*[:\-]\s*/i) ||
+      (/\bremote\b/i.test(block) ? 'Remote' : 'Lagos, Nigeria');
+    const salary =
+      findField(/^(?:salary|compensation|pay|budget)\s*[:\-]\s*/i) || 'Competitive';
+    const rawType = findField(/^(?:type|employment\s*type)\s*[:\-]\s*/i) || block;
+    const type: JobListing['type'] = /\bintern/i.test(rawType)
+      ? 'Internship'
+      : /\bcontract|freelance/i.test(rawType)
+        ? 'Contract'
+        : /\bpart[\s-]*time/i.test(rawType)
+          ? 'Part-time'
+          : /\bremote\b/i.test(location)
+            ? 'Remote'
+            : 'Full-time';
+    const department = findField(/^(?:department|team)\s*[:\-]\s*/i) || undefined;
+    return {
+      title,
+      company: findField(/^(?:company|employer)\s*[:\-]\s*/i) || fallbackCompany,
+      location,
+      type,
+      department,
+      salary,
+      description: block.trim(),
+    };
+  });
 }
 
 export async function createJobListing(
@@ -724,11 +1129,17 @@ export async function fetchUserApplications(uid: string): Promise<JobApplication
   }
 }
 
-export async function fetchApplicationsForJob(jobId: string): Promise<JobApplication[]> {
+export async function fetchApplicationsForJob(
+  jobId: string,
+  employerUid?: string
+): Promise<JobApplication[]> {
   try {
     const q = query(collection(db, 'job_applications'), where('jobId', '==', jobId));
     const snap = await getDocs(q);
-    const apps = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobApplication);
+    let apps = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as JobApplication);
+    if (employerUid) {
+      apps = apps.filter((a) => !a.employerId || a.employerId === employerUid);
+    }
     apps.sort((a, b) => toMillis(b.appliedAt) - toMillis(a.appliedAt));
     return apps;
   } catch {
@@ -736,8 +1147,59 @@ export async function fetchApplicationsForJob(jobId: string): Promise<JobApplica
   }
 }
 
-export async function updateApplicationStatus(appId: string, status: string) {
-  await updateDoc(doc(db, 'job_applications', appId), { status });
+export async function fetchEmployerApplications(employerUid: string): Promise<JobApplication[]> {
+  try {
+    const [byEmp, myJobs] = await Promise.all([
+      getDocs(query(collection(db, 'job_applications'), where('employerId', '==', employerUid))).catch(() => null),
+      fetchJobs(120),
+    ]);
+    const map = new Map<string, JobApplication>();
+    byEmp?.forEach((d) => map.set(d.id, { id: d.id, ...d.data() } as JobApplication));
+    const ownJobIds = myJobs
+      .filter((j) => j.companyId === employerUid || j.employerId === employerUid)
+      .map((j) => j.id);
+    for (const jid of ownJobIds.slice(0, 20)) {
+      const sub = await getDocs(query(collection(db, 'job_applications'), where('jobId', '==', jid))).catch(() => null);
+      sub?.forEach((d) => map.set(d.id, { id: d.id, ...d.data() } as JobApplication));
+    }
+    const list = Array.from(map.values());
+    list.sort((a, b) => toMillis(b.appliedAt) - toMillis(a.appliedAt));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export async function updateApplicationStatus(
+  appId: string,
+  status: string,
+  meta?: { applicantId?: string; jobTitle?: string; company?: string; jobId?: string }
+) {
+  await updateDoc(doc(db, 'job_applications', appId), { status, updatedAt: serverTimestamp() });
+  if (meta?.applicantId) {
+    const friendly =
+      status === 'interviewing'
+        ? 'moved to the Interview stage'
+        : status === 'accepted' || status === 'hired'
+          ? 'marked as Offered / Hired! 🎉'
+          : status === 'reviewed' || status === 'screening'
+            ? 'reviewed by the hiring team'
+            : `updated to ${status}`;
+    void createNotification({
+      userId: meta.applicantId,
+      type: 'job',
+      title: 'Application Status Update',
+      message: `Your application for ${meta.jobTitle || 'a role'}${meta.company ? ` at ${meta.company}` : ''} was ${friendly}.`,
+      link: '/jobs',
+      targetId: meta.jobId,
+    });
+    void dispatchPushNotification({
+      userId: meta.applicantId,
+      title: 'Job Application Update',
+      body: `Your application for ${meta.jobTitle || 'a role'} was ${friendly}.`,
+      url: '/jobs',
+    });
+  }
 }
 
 // -------------------- SPONSORED ADVERTISEMENTS --------------------
@@ -762,37 +1224,73 @@ export async function createNativeAdvertisement(params: {
   companyId: string;
   companyName: string;
   companyLogo?: string;
+  companyLogoUri?: string | null;
   companyEmail?: string;
   title: string;
   content: string;
   mediaUri?: string | null;
+  mediaType?: 'image' | 'video';
   ctaText: string;
   targetUrl: string;
   price: number;
+  currency?: string;
   durationDays: number;
 }) {
+  const safeTitle = sanitizeText(params.title, 140);
+  const safeContent = sanitizeText(params.content, 2000);
+  const safeTargetUrl = sanitizeUrl(params.targetUrl) || params.targetUrl.trim();
+  const adSafety = checkContentSafety(`${safeTitle} ${safeContent} ${safeTargetUrl}`);
+  if (!adSafety.isSafe) {
+    void logFlaggedContent({
+      authorId: params.companyId,
+      authorName: params.companyName,
+      contentType: 'ad',
+      contentSnippet: `${safeTitle} — ${safeContent}`,
+      severity: 'severe',
+      reason: adSafety.flaggedReason || 'Blocked ad copy',
+    });
+    throw new Error(adSafety.flaggedReason || 'Advert blocked by safety filter.');
+  }
+  let finalLogo = params.companyLogo || '';
+  if (params.companyLogoUri) {
+    finalLogo = await uploadMediaToCloudinary(params.companyLogoUri, 'ads_logos', 'image');
+  }
   let mediaUrl: string | undefined;
+  const resolvedMediaType = params.mediaType || 'image';
   if (params.mediaUri) {
-    mediaUrl = await uploadMediaToCloudinary(params.mediaUri, 'ads_media', 'image');
+    mediaUrl = await uploadMediaToCloudinary(
+      params.mediaUri,
+      'ads_media',
+      resolvedMediaType === 'video' ? 'video' : 'image'
+    );
   }
   const ref = await addDoc(collection(db, 'advertisements'), {
     companyId: params.companyId,
-    companyName: params.companyName,
-    companyLogo: params.companyLogo || '',
+    companyName: sanitizeText(params.companyName, 80) || 'Brand',
+    companyLogo: finalLogo,
     companyEmail: params.companyEmail || '',
-    title: params.title.trim(),
-    content: params.content.trim(),
-    ...(mediaUrl ? { mediaUrl, mediaType: 'image' } : {}),
+    title: safeTitle,
+    content: safeContent,
+    ...(mediaUrl ? { mediaUrl, mediaType: resolvedMediaType } : {}),
     ctaText: params.ctaText,
-    targetUrl: params.targetUrl.trim(),
+    targetUrl: safeTargetUrl,
     price: params.price,
-    currency: 'NGN',
+    currency: params.currency || 'NGN',
     durationDays: params.durationDays,
     status: 'pending',
     viewsCount: 0,
     clicksCount: 0,
     createdAt: serverTimestamp(),
   });
+  // Notify admin review queue via mail collection
+  void addDoc(collection(db, 'mail'), {
+    to: ['support@rhockstarconnect.com'],
+    message: {
+      subject: `New Sponsored Ad Submitted: ${safeTitle}`,
+      text: `${params.companyName} submitted a ${params.durationDays}-day ad campaign ("${safeTitle}") for review.`,
+    },
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
   return { success: true, id: ref.id };
 }
 
@@ -927,52 +1425,176 @@ export async function applyForJobListing(
   coverLetter: string
 ) {
   const ref = doc(collection(db, 'job_applications'));
+  const employerTarget = job.employerId || job.companyId || '';
   await setDoc(ref, {
     id: ref.id,
     jobId: job.id,
     jobTitle: job.title,
     company: job.company,
     logo: job.logo || 'J',
-    employerId: job.companyId || '',
+    employerId: employerTarget,
     applicantId: applicant.uid,
     applicantName: applicant.fullName || applicant.username,
     applicantAvatar: applicant.avatar || '',
     applicantTitle: applicant.headline || '',
-    coverLetter: coverLetter.trim(),
+    coverLetter: sanitizeText(coverLetter, 3000),
+    ...(applicant.resumeUrl ? { resumeUrl: applicant.resumeUrl } : {}),
     status: 'pending',
     appliedAt: serverTimestamp(),
   });
   await updateDoc(doc(db, 'jobs', job.id), { applicantsCount: increment(1) }).catch(() => {});
+  if (employerTarget && employerTarget !== applicant.uid) {
+    void createNotification({
+      userId: employerTarget,
+      type: 'job',
+      title: 'New Job Applicant',
+      message: `${applicant.fullName} applied for ${job.title}.`,
+      link: `/employer/${job.id}`,
+      senderId: applicant.uid,
+      senderName: applicant.fullName,
+      senderAvatar: applicant.avatar || '',
+    });
+  }
   return { success: true };
 }
 
 export function computeJobMatchScore(job: JobListing, skills?: string[]): number {
-  if (!skills || skills.length === 0) return 72;
-  const hay = `${job.title} ${job.description}`.toLowerCase();
-  const hits = skills.filter((s) => s.trim() && hay.includes(s.trim().toLowerCase())).length;
-  return Math.min(98, 65 + hits * 11);
+  if (!skills || skills.length === 0) return 50;
+  const hay = `${job.title} ${job.description} ${job.type || ''} ${job.company || ''}`.toLowerCase();
+  const cleanSkills = skills.map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (cleanSkills.length === 0) return 50;
+  const hits = cleanSkills.filter((s) => hay.includes(s)).length;
+  const ratio = hits / Math.min(cleanSkills.length, 5);
+  return Math.min(98, Math.max(40, Math.round(45 + ratio * 53)));
 }
 
 // -------------------- DATING --------------------
 
-export async function fetchDatingProspects(currentUid: string, blockedIds: string[]): Promise<UserProfile[]> {
-  const [users, interSnap] = await Promise.all([
+export async function fetchDatingProspects(
+  currentUid: string,
+  blockedIds: string[],
+  viewerProfile?: UserProfile | null
+): Promise<UserProfile[]> {
+  const [users, mySwipesSnap, likedMeSnap] = await Promise.all([
     fetchAllUsers(),
     getDocs(query(collection(db, 'dating_interactions'), where('fromUserId', '==', currentUid))).catch(() => null),
+    getDocs(
+      query(
+        collection(db, 'dating_interactions'),
+        where('toUserId', '==', currentUid),
+        where('action', '==', 'like')
+      )
+    ).catch(() => null),
   ]);
   const swiped = new Set<string>([currentUid, ...blockedIds]);
-  interSnap?.forEach((d) => {
+  mySwipesSnap?.forEach((d) => {
     const data = d.data();
     if (data.toUserId) swiped.add(data.toUserId);
   });
 
-  return users.filter(
-    (u) =>
-      !swiped.has(u.uid) &&
-      u.datingActive === true &&
-      !u.isBanned &&
-      ((u.datingPhotos && u.datingPhotos.length > 0) || Boolean(u.avatar))
+  const admirers = new Set<string>();
+  likedMeSnap?.forEach((d) => {
+    const from = d.data().fromUserId;
+    if (from) admirers.add(from);
+  });
+
+  const viewerIsPremium =
+    viewerProfile?.role === 'admin' ||
+    viewerProfile?.subscriptionTier === 'pro' ||
+    viewerProfile?.subscriptionTier === 'elite';
+
+  return users.filter((u) => {
+    if (swiped.has(u.uid) || u.datingActive !== true || u.isBanned) return false;
+    if (u.accountType === 'employer') return false;
+    const hasPhoto = (u.datingPhotos && u.datingPhotos.length > 0) || Boolean(u.avatar);
+    if (!hasPhoto) return false;
+    // Double-Blind Incognito Reveal: incognito users are visible only to people they liked or Pro/Elite/Admin viewers
+    if (u.datingIncognito && !admirers.has(u.uid) && !viewerIsPremium) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export interface DatingMatchRecord {
+  matchId: string;
+  partner: UserProfile;
+  createdAtMs: number;
+  hoursLeft: number;
+  isExpired: boolean;
+  hasChatted: boolean;
+}
+
+export async function fetchDatingMatchRecords(currentUid: string): Promise<DatingMatchRecord[]> {
+  const [snap1, snap2, chatsSnap] = await Promise.all([
+    getDocs(query(collection(db, 'matches'), where('user1Id', '==', currentUid))).catch(() => null),
+    getDocs(query(collection(db, 'matches'), where('user2Id', '==', currentUid))).catch(() => null),
+    getDocs(query(collection(db, 'chats'), where('participants', 'array-contains', currentUid))).catch(() => null),
+  ]);
+
+  const chattedPartners = new Set<string>();
+  chatsSnap?.forEach((d) => {
+    const data = d.data();
+    if (data.lastMessage && String(data.lastMessage).trim().length > 0) {
+      (data.participants || []).forEach((pid: string) => {
+        if (pid !== currentUid) chattedPartners.add(pid);
+      });
+    }
+  });
+
+  const rawMatches: Array<{ matchId: string; partnerId: string; baseMs: number }> = [];
+  const collect = (d: { id: string; data: () => Record<string, unknown> }, partnerField: string) => {
+    const data = d.data();
+    const pid = data[partnerField] as string | undefined;
+    if (!pid || pid === currentUid) return;
+    const baseMs = toMillis(data.reactivatedAt || data.createdAt) || Date.now();
+    rawMatches.push({ matchId: d.id, partnerId: pid, baseMs });
+  };
+  snap1?.forEach((d) => collect(d, 'user2Id'));
+  snap2?.forEach((d) => collect(d, 'user1Id'));
+
+  const now = Date.now();
+  const WINDOW_MS = 48 * 60 * 60 * 1000;
+
+  const loaded = await Promise.all(
+    rawMatches.map(async (m) => {
+      const partner = await fetchUserById(m.partnerId);
+      if (!partner) return null;
+      const hasChatted = chattedPartners.has(m.partnerId);
+      const elapsed = Math.max(0, now - m.baseMs);
+      const hoursLeft = hasChatted ? 48 : Math.max(0, Math.ceil((WINDOW_MS - elapsed) / (3600 * 1000)));
+      const isExpired = !hasChatted && elapsed >= WINDOW_MS;
+      return {
+        matchId: m.matchId,
+        partner,
+        createdAtMs: m.baseMs,
+        hoursLeft,
+        isExpired,
+        hasChatted,
+      };
+    })
   );
+
+  return loaded.filter((x): x is DatingMatchRecord => Boolean(x));
+}
+
+export async function reactivateExpiredMatch(matchId: string) {
+  await updateDoc(doc(db, 'matches', matchId), {
+    reactivatedAt: serverTimestamp(),
+  });
+}
+
+export async function fetchSharedCommunityNames(uidA: string, uidB: string): Promise<string[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'communities'), where('members', 'array-contains', uidA))
+    );
+    return snap.docs
+      .filter((d) => Array.isArray(d.data().members) && d.data().members.includes(uidB))
+      .map((d) => String(d.data().name || 'Community'));
+  } catch {
+    return [];
+  }
 }
 
 export async function recordDatingSwipe(
@@ -1078,7 +1700,17 @@ export async function getOrCreateChat(uid1: string, uid2: string): Promise<ChatT
 export function subscribeToUserChats(uid: string, cb: (chats: ChatThread[]) => void) {
   const q = query(collection(db, 'chats'), where('participants', 'array-contains', uid));
   return onSnapshot(q, (snap) => {
-    const chats = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as ChatThread);
+    const raw = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as ChatThread);
+    // Deduplicate duplicate threads between the same pair (keep most recent)
+    const byPair = new Map<string, ChatThread>();
+    raw.forEach((c) => {
+      const key = [...c.participants].sort().join('|');
+      const prev = byPair.get(key);
+      if (!prev || toMillis(c.lastMessageTime) > toMillis(prev.lastMessageTime)) {
+        byPair.set(key, c);
+      }
+    });
+    const chats = Array.from(byPair.values());
     chats.sort((a, b) => toMillis(b.lastMessageTime) - toMillis(a.lastMessageTime));
     cb(chats);
   });
@@ -1130,7 +1762,31 @@ export async function sendChatMessage(params: {
     );
     type = 'document';
   }
-  const cleanText = params.text.trim();
+  const cleanText = sanitizeText(params.text, 4000);
+  const dmSafety = checkContentSafety(cleanText);
+  if (!dmSafety.isSafe) {
+    void logFlaggedContent({
+      authorId: params.sender.uid,
+      authorName: params.sender.fullName || params.sender.username,
+      contentType: 'message',
+      targetId: params.chatId,
+      contentSnippet: cleanText,
+      severity: 'severe',
+      reason: dmSafety.flaggedReason || 'Blocked message',
+    });
+    throw new Error(dmSafety.flaggedReason || 'Message blocked by safety policy.');
+  }
+  if (dmSafety.severity === 'ambiguous' && dmSafety.flaggedReason) {
+    void logFlaggedContent({
+      authorId: params.sender.uid,
+      authorName: params.sender.fullName || params.sender.username,
+      contentType: 'message',
+      targetId: params.chatId,
+      contentSnippet: cleanText,
+      severity: 'ambiguous',
+      reason: dmSafety.flaggedReason,
+    });
+  }
   await addDoc(collection(db, `chats/${params.chatId}/messages`), {
     chatId: params.chatId,
     senderId: params.sender.uid,
@@ -1201,7 +1857,7 @@ export async function markChatMessagesRead(chatId: string, currentUid: string, m
   if (unreadIncoming.length > 0) {
     await Promise.all(
       unreadIncoming.slice(-25).map((m) =>
-        updateDoc(doc(db, `chats/${chatId}/messages`, m.id), { status: 'read' }).catch(() => {})
+        updateDoc(doc(db, `chats/${chatId}/messages`, m.id), { status: 'read', readAt: serverTimestamp() }).catch(() => {})
       )
     );
   }
@@ -1234,20 +1890,82 @@ export async function createCommunity(params: {
   description: string;
   category: string;
   creatorUid: string;
+  accessType?: 'public' | 'private' | 'locked';
+  icon?: string;
 }): Promise<Community> {
   const ref = doc(collection(db, 'communities'));
   const data = {
-    name: params.name.trim(),
-    description: params.description.trim(),
+    name: sanitizeText(params.name, 60),
+    description: sanitizeText(params.description, 400),
     category: params.category.trim() || 'General',
+    icon: params.icon || '💬',
+    accessType: params.accessType || 'public',
     members: [params.creatorUid],
     membersCount: 1,
+    memberCount: 1,
+    creatorId: params.creatorUid,
     createdBy: params.creatorUid,
+    admins: [params.creatorUid],
+    joinRequests: [] as string[],
     lastMessage: 'Community created — say hello!',
+    lastSenderId: params.creatorUid,
     lastMessageTime: serverTimestamp(),
   };
   await setDoc(ref, data);
+  await addDoc(collection(db, `communities/${ref.id}/messages`), {
+    communityId: ref.id,
+    senderId: params.creatorUid,
+    senderName: 'Rhockstar',
+    text: `Welcome to ${data.name}! Be respectful and enjoy the conversation.`,
+    type: 'text',
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
   return { id: ref.id, ...data };
+}
+
+export async function requestToJoinCommunity(communityId: string, uid: string) {
+  await updateDoc(doc(db, 'communities', communityId), { joinRequests: arrayUnion(uid) });
+}
+
+export async function cancelJoinRequest(communityId: string, uid: string) {
+  await updateDoc(doc(db, 'communities', communityId), { joinRequests: arrayRemove(uid) });
+}
+
+export async function acceptJoinRequest(communityId: string, uid: string) {
+  await updateDoc(doc(db, 'communities', communityId), {
+    joinRequests: arrayRemove(uid),
+    members: arrayUnion(uid),
+    membersCount: increment(1),
+    memberCount: increment(1),
+  });
+  void createNotification({
+    userId: uid,
+    type: 'message',
+    title: 'Community Request Approved',
+    message: 'Your request to join the community was approved!',
+    link: `/community/${communityId}`,
+  });
+}
+
+export async function declineJoinRequest(communityId: string, uid: string) {
+  await updateDoc(doc(db, 'communities', communityId), { joinRequests: arrayRemove(uid) });
+}
+
+export async function removeMemberFromCommunity(communityId: string, uid: string) {
+  await updateDoc(doc(db, 'communities', communityId), {
+    members: arrayRemove(uid),
+    admins: arrayRemove(uid),
+    membersCount: increment(-1),
+    memberCount: increment(-1),
+  });
+}
+
+export async function deleteCommunityMessage(communityId: string, messageId: string) {
+  await deleteDoc(doc(db, `communities/${communityId}/messages`, messageId));
+}
+
+export async function markChatAsUnread(chatId: string, uid: string) {
+  await updateDoc(doc(db, 'chats', chatId), { [`unreadCount.${uid}`]: 1 }).catch(() => {});
 }
 
 export async function fetchLeaderboardUsers(): Promise<UserProfile[]> {
@@ -1320,8 +2038,21 @@ export async function sendCommunityMessage(
     mediaUrl = await uploadMediaToCloudinary(media.documentUri, 'messages', 'auto', undefined, media.documentName, media.documentMime);
     type = 'document';
   }
-  const cleanText = text.trim();
+  const cleanText = sanitizeText(text, 4000);
   if (!cleanText && !mediaUrl) return;
+  const commSafety = checkContentSafety(cleanText);
+  if (!commSafety.isSafe) {
+    void logFlaggedContent({
+      authorId: sender.uid,
+      authorName: sender.fullName || sender.username,
+      contentType: 'message',
+      targetId: communityId,
+      contentSnippet: cleanText,
+      severity: 'severe',
+      reason: commSafety.flaggedReason || 'Blocked community message',
+    });
+    throw new Error(commSafety.flaggedReason || 'Message blocked by safety policy.');
+  }
   await addDoc(collection(db, `communities/${communityId}/messages`), {
     communityId,
     senderId: sender.uid,
@@ -1338,6 +2069,8 @@ export async function sendCommunityMessage(
   await updateDoc(doc(db, 'communities', communityId), {
     lastMessage: `${sender.fullName?.split(' ')[0] || 'Member'}: ${preview}`,
     lastMessageTime: serverTimestamp(),
+    lastSenderId: sender.uid,
+    [`lastReadBy.${sender.uid}`]: serverTimestamp(),
   }).catch(() => {});
   void awardUserXP(sender.uid, 'send_message');
 }

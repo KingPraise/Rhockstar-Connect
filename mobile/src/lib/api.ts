@@ -24,7 +24,18 @@ export async function getAuthHeader(): Promise<Record<string, string>> {
  */
 export async function uploadMediaToCloudinary(
   uri: string,
-  folder: 'posts' | 'avatars' | 'covers' | 'dating_photos' | 'dating_voice' | 'messages' | 'ads_media' | 'ads_logos',
+  folder:
+    | 'posts'
+    | 'avatars'
+    | 'covers'
+    | 'resumes'
+    | 'dating_photos'
+    | 'dating_voice'
+    | 'dating'
+    | 'messages'
+    | 'ads_media'
+    | 'ads_logos'
+    | 'ads',
   resourceType: 'image' | 'video' | 'auto' = 'image',
   chatId?: string,
   overrideName?: string,
@@ -197,19 +208,19 @@ export async function resetAdminReferrals(uid?: string) {
   const res = await fetch(`${API_BASE_URL}/api/admin/referrals/reset`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(uid ? { userId: uid } : { resetAll: true }),
+    body: JSON.stringify(uid ? { mode: 'single', targetUid: uid } : { mode: 'all' }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to reset referrals');
   return data;
 }
 
-export async function hardDeleteUserAdmin(uid: string) {
+export async function hardDeleteUserAdmin(targetUid: string) {
   const headers = await getAuthHeader();
   const res = await fetch(`${API_BASE_URL}/api/admin/users/delete`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify({ userId: uid, uid }),
+    body: JSON.stringify({ targetUid }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to delete user');
@@ -224,14 +235,52 @@ export async function fetchOrphanUsersAdmin() {
   return data;
 }
 
-export async function purgeOrphanUsersAdmin(uids?: string[]) {
+export async function manageOrphanUsersAdmin(action: 'purge' | 'heal', uids: string[]) {
   const headers = await getAuthHeader();
   const res = await fetch(`${API_BASE_URL}/api/admin/users/orphans`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(uids ? { uids } : { purgeAll: true }),
+    body: JSON.stringify({ action, uids }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Failed to purge orphan accounts');
+  if (!res.ok) throw new Error(data.error || `Failed to ${action} orphan accounts`);
   return data;
+}
+
+export async function purgeOrphanUsersAdmin(uids: string[]) {
+  return manageOrphanUsersAdmin('purge', uids);
+}
+
+export async function healOrphanUsersAdmin(uids: string[]) {
+  return manageOrphanUsersAdmin('heal', uids);
+}
+
+export async function claimReferralReward(tierId: string) {
+  const headers = await getAuthHeader();
+  const res = await fetch(`${API_BASE_URL}/api/referrals/claim`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ tierId }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to claim referral reward');
+  return data;
+}
+
+export interface PublicPlatformStats {
+  totalMembers?: number;
+  totalCommunities?: number;
+  totalJobs?: number;
+  totalPosts?: number;
+}
+
+export async function fetchPublicStats(): Promise<PublicPlatformStats | null> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/public/stats`);
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data;
+  } catch {
+    return null;
+  }
 }
